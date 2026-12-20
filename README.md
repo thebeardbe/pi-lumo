@@ -1,0 +1,95 @@
+# pi-lumo
+
+Proton's official [Lumo API](https://developer.proton.me/lumo-api) as a model
+provider for [pi](https://pi.dev/). One API key, no proxy, no Proton account
+session: the extension points pi at `https://lumo-api.proton.me/v1` and lets
+pi's built-in OpenAI Chat Completions implementation do the rest.
+
+## Install
+
+```sh
+pi install npm:pi-lumo
+```
+
+Or try it for one run without installing:
+
+```sh
+pi -e npm:pi-lumo
+```
+
+## Authenticate
+
+1. In the Lumo app, open the API page, add credits and create an API key.
+2. Run `/login` in pi and pick **Proton Lumo**, then paste the key.
+
+The key is stored in `~/.pi/agent/auth.json` like any other provider. Exporting
+`LUMO_API_KEY` works too and takes effect when no key is stored.
+
+## Models
+
+| Model | Context | Max output | Thinking | Images | Input / output / cached input per 1M tokens |
+|---|---|---|---|---|---|
+| `lumo-lite` | 131,072 | 16,384 | yes | yes | 0.25 / 1 / 0.03 credits |
+| `lumo-max` | 131,072 | 16,384 | yes | yes | 1.50 / 5 / 0.30 credits |
+| `apertus-15` | 131,072 | 16,384 | yes | yes | not published, shown as 0 |
+
+All three support chat, function calling and vision.
+
+### Thinking levels
+
+Lumo accepts `reasoning_effort` values of `none`, `medium`, `high` and `max`.
+pi's `off` maps to `none`, and `minimal` and `low` are hidden in `/thinking`
+because the API has no equivalent. `/thinking max` is available.
+
+### Cost display
+
+Lumo bills in credits at **1 credit = 1 EUR**. pi's cost fields are USD per
+million tokens and pi has no currency setting, so the euro rates are stored
+unchanged: the footer prints a `$` glyph, but the digits are your euros. The
+total is therefore right in euros and does not drift with exchange rates, while
+providers that really bill in USD (DeepSeek, Google) stay right too.
+
+`apertus-15` has no published price, so its rates are zero until Proton lists
+one; sessions on it report no cost.
+
+## Compatibility notes
+
+The extension overrides four defaults pi would otherwise infer for an unknown
+OpenAI-compatible endpoint:
+
+- `maxTokensField: "max_tokens"` - the API documents `max_tokens`, not
+  `max_completion_tokens`.
+- `supportsStore: false` - there is no `store` request field.
+- `supportsLongCacheRetention: false` - no 24h prompt-cache retention.
+- `supportsDeveloperRole: false` - system messages must use the `system` role.
+
+`supportsReasoningEffort: true` is set explicitly so `reasoning_effort` is
+always sent from the thinking-level map.
+
+Streaming responses carry Lumo-specific events (`chat.tool_call`,
+`chat.tool_result`, `lumo.image_data`) next to the OpenAI chunks. pi ignores
+chunks without a `choices` array, so they pass through harmlessly.
+
+## Troubleshooting
+
+- **The models show up as unusable**: no key is stored and `LUMO_API_KEY` is
+  unset. Run `/login`, or `pi auth check --provider lumo`.
+- **`/thinking low` or `minimal` missing**: intentional, Lumo has no such
+  levels.
+- **Requests refused with a privacy-sounding message**: Lumo refuses prompts
+  that look like credential or environment exfiltration. Rephrase the request
+  rather than loosening your config.
+
+## Development
+
+```sh
+npm test          # node --test, no dependencies, no build step
+pi -e .           # load this checkout in a pi session
+```
+
+TypeScript is loaded directly by pi; there is no build step and there are no
+runtime dependencies.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

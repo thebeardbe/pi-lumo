@@ -1,0 +1,16 @@
+# Changelog
+
+## [0.1.0] - 2026-12-18
+
+First release.
+
+- Registers Proton's official Lumo API as the `lumo` provider, reusing pi's
+  built-in OpenAI Chat Completions implementation for streaming, tool calls,
+  cancellation and usage accounting.
+- Ships the three models the API lists: `lumo-lite`, `lumo-max` and
+  `apertus-15`, all 131072 context, text and image input.
+- Maps pi's thinking levels onto Lumo's `reasoning_effort` values and hides
+  `minimal` and `low`, which the API does not offer.
+- Sets the compatibility flags the endpoint needs: `max_tokens` instead of
+  `max_completion_tokens`, no `store`, no long prompt-cache retention, no
+  developer role.
