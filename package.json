@@ -4,6 +4,14 @@
   "description": "Proton Lumo as a pi provider: lumo-lite, lumo-max and apertus-15 through the official Lumo API",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thebeardbe/pi-lumo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/thebeardbe/pi-lumo/issues"
+  },
+  "homepage": "https://github.com/thebeardbe/pi-lumo#readme",
   "keywords": [
     "pi-package",
     "pi",

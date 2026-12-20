@@ -102,6 +102,11 @@ pi -e .           # load this checkout in a pi session
 TypeScript is loaded directly by pi; there is no build step and there are no
 runtime dependencies.
 
+Issues and pull requests are welcome at
+<https://github.com/thebeardbe/pi-lumo>. If Lumo changes a model, a limit or a
+compat flag, a bug report with the failing request and response is enough to
+fix it.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
