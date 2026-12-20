@@ -103,6 +103,18 @@ context room left anyway.
   that look like credential or environment exfiltration. Rephrase the request
   rather than loosening your config.
 
+## Related projects
+
+- **`rebehzat/pi-lumo`** is a different extension that happens to share this
+  name. It calls Lumo's private web API (`https://lumo.proton.me/api/ai/v1`)
+  with a Proton account session cookie read out of Firefox, Chrome, Chromium or
+  Safari, and is installed from git, not npm. This package uses the official
+  Lumo API with an API key. Both register the provider id `lumo` with the same
+  model ids, so install only one of them.
+- **`pi-lumo-tamer`** targets the `lumo-tamer` local proxy, which also relies
+  on account tokens and is now marked obsolete by its own author.
+- **Lumo Code** is Proton's own terminal coding agent built on the Lumo API.
+
 ## Development
 
 ```sh
