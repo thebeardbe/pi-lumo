@@ -39,6 +39,7 @@ test("every model declares the shared shape and verified compat flags", () => {
   for (const model of LUMO_PROVIDER_CONFIG.models ?? []) {
     assert.equal(model.type, "chat");
     assert.equal(model.contextWindow, 131072);
+    assert.equal(model.type === "chat" && model.maxTokens, 32768);
     assert.deepEqual(model.input, ["text", "image"]);
     assert.deepEqual(model.compat, {
       maxTokensField: "max_tokens",
@@ -50,18 +51,22 @@ test("every model declares the shared shape and verified compat flags", () => {
   }
 });
 
-test("thinking levels map onto Lumo reasoning_effort and hide the unsupported ones", () => {
-  for (const model of LUMO_PROVIDER_CONFIG.models ?? []) {
-    assert.equal(model.type === "chat" && model.reasoning, true);
-    assert.deepEqual(model.type === "chat" && model.thinkingLevelMap, {
-      off: "none",
-      minimal: null,
-      low: null,
-      medium: "medium",
-      high: "high",
-      max: "max",
-    });
-  }
+test("lumo tiers expose the reasoning levels, apertus-15 offers none", () => {
+  const byId = new Map((LUMO_PROVIDER_CONFIG.models ?? []).map((model) => [model.id, model]));
+  const lumo = byId.get("lumo-lite");
+  assert.equal(lumo?.type === "chat" && lumo.reasoning, true);
+  assert.deepEqual(lumo?.type === "chat" && lumo.thinkingLevelMap, {
+    off: "none",
+    minimal: null,
+    low: null,
+    medium: "medium",
+    high: "high",
+    max: "max",
+  });
+  const max = byId.get("lumo-max");
+  assert.equal(max?.type === "chat" && max.reasoning, true);
+  const apertus = byId.get("apertus-15");
+  assert.equal(apertus?.type === "chat" && apertus.reasoning, false);
 });
 
 test("paid models carry the euro credit rates, apertus-15 stays at zero", () => {

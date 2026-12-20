@@ -29,17 +29,24 @@ The key is stored in `~/.pi/agent/auth.json` like any other provider. Exporting
 
 | Model | Context | Max output | Thinking | Images | Input / output / cached input per 1M tokens |
 |---|---|---|---|---|---|
-| `lumo-lite` | 131,072 | 16,384 | yes | yes | 0.25 / 1 / 0.03 credits |
-| `lumo-max` | 131,072 | 16,384 | yes | yes | 1.50 / 5 / 0.30 credits |
-| `apertus-15` | 131,072 | 16,384 | yes | yes | not published, shown as 0 |
+| `lumo-lite` | 131,072 | 32,768 | off, medium, high, max | yes | 0.25 / 1 / 0.03 credits |
+| `lumo-max` | 131,072 | 32,768 | off, medium, high, max | yes | 1.50 / 5 / 0.30 credits |
+| `apertus-15` | 131,072 | 32,768 | none | yes | not published, shown as 0 |
 
-All three support chat, function calling and vision.
+All three support chat, function calling and vision. Prompt caching is
+reported by the API (`prompt_tokens_details.cached_tokens`) and billed at the
+cached input rate on the two Lumo tiers.
 
 ### Thinking levels
 
-Lumo accepts `reasoning_effort` values of `none`, `medium`, `high` and `max`.
-pi's `off` maps to `none`, and `minimal` and `low` are hidden in `/thinking`
-because the API has no equivalent. `/thinking max` is available.
+On `lumo-lite` and `lumo-max`, Lumo accepts `reasoning_effort` values of
+`none`, `medium`, `high` and `max`. pi's `off` maps to `none`, and `minimal`
+and `low` are hidden in `/thinking` because the API has no equivalent.
+`/thinking max` is available and Lumo's reasoning shows up as thinking blocks.
+
+`apertus-15` accepts `reasoning_effort` with HTTP 200 but returns no reasoning
+field and zero reasoning tokens at any level, so pi offers no thinking levels
+for it.
 
 ### Cost display
 
@@ -69,6 +76,11 @@ always sent from the thinking-level map.
 Streaming responses carry Lumo-specific events (`chat.tool_call`,
 `chat.tool_result`, `lumo.image_data`) next to the OpenAI chunks. pi ignores
 chunks without a `choices` array, so they pass through harmlessly.
+
+`max_tokens` of 32768 is accepted by all three models. The API publishes no
+per-model ceiling; larger values are accepted too (524288 answered), while
+999999 is rejected with a generic server error. pi clamps the value to the
+context room left anyway.
 
 ## Troubleshooting
 

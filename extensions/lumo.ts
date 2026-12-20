@@ -22,10 +22,11 @@ const LUMO_BASE_URL = "https://lumo-api.proton.me/v1";
 const CONTEXT_WINDOW = 131072;
 
 /**
- * Lumo documents `max_tokens` but publishes no per-model output ceiling, so
- * this stays at pi's conservative default until the API is probed.
+ * Lumo publishes no per-model output ceiling. The API accepted 32768 for all
+ * three models (and up to 524288 for lumo-lite), so 32768 is a safe request
+ * size; pi clamps it to whatever room the context has left.
  */
-const MAX_OUTPUT_TOKENS = 16384;
+const MAX_OUTPUT_TOKENS = 32768;
 
 /**
  * Lumo accepts reasoning_effort `none`, `medium`, `high` and `max`. There is no
@@ -94,8 +95,10 @@ const CHAT_MODELS: ChatModelConfig[] = [
     type: "chat",
     id: "apertus-15",
     name: "Apertus 1.5",
-    reasoning: true,
-    thinkingLevelMap: THINKING_LEVEL_MAP,
+    // The API accepts reasoning_effort for apertus-15 but returns no reasoning
+    // field and zero reasoning tokens at any level, so no thinking levels are
+    // offered.
+    reasoning: false,
     compat: COMPAT,
     input: ["text", "image"],
     cost: UNPRICED_COST,

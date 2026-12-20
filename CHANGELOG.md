@@ -8,9 +8,11 @@ First release.
   built-in OpenAI Chat Completions implementation for streaming, tool calls,
   cancellation and usage accounting.
 - Ships the three models the API lists: `lumo-lite`, `lumo-max` and
-  `apertus-15`, all 131072 context, text and image input.
-- Maps pi's thinking levels onto Lumo's `reasoning_effort` values and hides
-  `minimal` and `low`, which the API does not offer.
+  `apertus-15`, all 131072 context with a 32768 output request size, text and
+  image input.
+- Maps pi's thinking levels onto Lumo's `reasoning_effort` values for the two
+  Lumo tiers and hides `minimal` and `low`, which the API does not offer.
+  `apertus-15` returns no reasoning, so it gets no thinking levels.
 - Sets the compatibility flags the endpoint needs: `max_tokens` instead of
   `max_completion_tokens`, no `store`, no long prompt-cache retention, no
   developer role.
