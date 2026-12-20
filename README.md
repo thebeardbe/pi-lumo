@@ -31,7 +31,7 @@ The key is stored in `~/.pi/agent/auth.json` like any other provider. Exporting
 |---|---|---|---|---|---|
 | `lumo-lite` | 131,072 | 32,768 | off, medium, high, max | yes | 0.25 / 1 / 0.03 credits |
 | `lumo-max` | 131,072 | 32,768 | off, medium, high, max | yes | 1.50 / 5 / 0.30 credits |
-| `apertus-15` | 131,072 | 32,768 | none | yes | not published, shown as 0 |
+| `apertus-15` | 131,072 | 32,768 | none | yes | not priced yet, shown as 0 |
 
 All three support chat, function calling and vision. Prompt caching is
 reported by the API (`prompt_tokens_details.cached_tokens`) and billed at the
@@ -56,8 +56,8 @@ unchanged: the footer prints a `$` glyph, but the digits are your euros. The
 total is therefore right in euros and does not drift with exchange rates, while
 providers that really bill in USD (DeepSeek, Google) stay right too.
 
-`apertus-15` has no published price, so its rates are zero until Proton lists
-one; sessions on it report no cost.
+`apertus-15` has no published price; the Lumo API dashboard reports its usage
+as "Not priced yet", so its rates are zero and sessions on it report no cost.
 
 ## Compatibility notes
 
