@@ -38,7 +38,6 @@ test("exposes the three chat models the API lists", () => {
 test("every model declares the shared shape and verified compat flags", () => {
   for (const model of LUMO_PROVIDER_CONFIG.models ?? []) {
     assert.equal(model.type, "chat");
-    assert.equal(model.contextWindow, 131072);
     assert.equal(model.type === "chat" && model.maxTokens, 32768);
     assert.deepEqual(model.input, ["text", "image"]);
     assert.deepEqual(model.compat, {
@@ -49,6 +48,13 @@ test("every model declares the shared shape and verified compat flags", () => {
       supportsReasoningEffort: true,
     });
   }
+});
+
+test("context windows follow the authenticated model listing", () => {
+  const byId = new Map((LUMO_PROVIDER_CONFIG.models ?? []).map((model) => [model.id, model]));
+  assert.equal(byId.get("lumo-lite")?.contextWindow, 262144);
+  assert.equal(byId.get("lumo-max")?.contextWindow, 262144);
+  assert.equal(byId.get("apertus-15")?.contextWindow, 131072);
 });
 
 test("lumo tiers expose the reasoning levels, apertus-15 offers none", () => {

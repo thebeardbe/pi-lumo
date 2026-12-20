@@ -18,8 +18,17 @@ type ChatModelConfig = Extract<ProviderModelConfig, { type?: "chat" }>;
 
 const LUMO_BASE_URL = "https://lumo-api.proton.me/v1";
 
-/** Every model the API lists reports the same 131072-token context window. */
-const CONTEXT_WINDOW = 131072;
+/**
+ * Context windows as `GET /v1/models` reports them for an authenticated
+ * account with credits. The unauthenticated listing claims 131072 for every
+ * model, but a key raises the Lumo tiers to 262144; apertus-15 stays at
+ * 131072 and enforces it (a 131073-token prompt is rejected with "This
+ * model's maximum context length is 131072 tokens"). The Lumo tiers are not
+ * enforced at the advertised figure: lumo-lite accepted a 520067-token prompt
+ * on 2026-12-20, so 262144 is what Proton advertises, not a hard ceiling.
+ */
+const LUMO_CONTEXT_WINDOW = 262144;
+const APERTUS_CONTEXT_WINDOW = 131072;
 
 /**
  * Lumo publishes no per-model output ceiling. The API accepted 32768 for all
@@ -76,7 +85,7 @@ const CHAT_MODELS: ChatModelConfig[] = [
     compat: COMPAT,
     input: ["text", "image"],
     cost: LUMO_LITE_COST,
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow: LUMO_CONTEXT_WINDOW,
     maxTokens: MAX_OUTPUT_TOKENS,
   },
   {
@@ -88,7 +97,7 @@ const CHAT_MODELS: ChatModelConfig[] = [
     compat: COMPAT,
     input: ["text", "image"],
     cost: LUMO_MAX_COST,
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow: LUMO_CONTEXT_WINDOW,
     maxTokens: MAX_OUTPUT_TOKENS,
   },
   {
@@ -102,7 +111,7 @@ const CHAT_MODELS: ChatModelConfig[] = [
     compat: COMPAT,
     input: ["text", "image"],
     cost: UNPRICED_COST,
-    contextWindow: CONTEXT_WINDOW,
+    contextWindow: APERTUS_CONTEXT_WINDOW,
     maxTokens: MAX_OUTPUT_TOKENS,
   },
 ];

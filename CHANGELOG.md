@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1] - 2026-12-20
+
+- Raise the context window of `lumo-lite` and `lumo-max` to 262144, the value
+  `GET /v1/models` reports once authenticated. The unauthenticated listing
+  claims 131072 for every model, which was wrong for the two Lumo tiers.
+  `apertus-15` stays at 131072, which it enforces.
+
 ## [0.1.0] - 2026-12-18
 
 First release.

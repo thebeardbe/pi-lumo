@@ -29,13 +29,24 @@ The key is stored in `~/.pi/agent/auth.json` like any other provider. Exporting
 
 | Model | Context | Max output | Thinking | Images | Input / output / cached input per 1M tokens |
 |---|---|---|---|---|---|
-| `lumo-lite` | 131,072 | 32,768 | off, medium, high, max | yes | 0.25 / 1 / 0.03 credits |
-| `lumo-max` | 131,072 | 32,768 | off, medium, high, max | yes | 1.50 / 5 / 0.30 credits |
+| `lumo-lite` | 262,144 | 32,768 | off, medium, high, max | yes | 0.25 / 1 / 0.03 credits |
+| `lumo-max` | 262,144 | 32,768 | off, medium, high, max | yes | 1.50 / 5 / 0.30 credits |
 | `apertus-15` | 131,072 | 32,768 | none | yes | not priced yet, shown as 0 |
 
 All three support chat, function calling and vision. Prompt caching is
 reported by the API (`prompt_tokens_details.cached_tokens`) and billed at the
 cached input rate on the two Lumo tiers.
+
+### Context windows
+
+The context numbers above are what `GET /v1/models` reports for an
+authenticated account with API credits. The same endpoint without a key (or
+with an invalid one) answers 131,072 for all three models, so do not trust an
+unauthenticated listing. `apertus-15` enforces 131,072: a prompt of 131,073
+tokens is rejected with "This model's maximum context length is 131072
+tokens". The Lumo tiers are not enforced at the advertised figure: on
+2026-12-20 `lumo-lite` accepted prompt lengths of 150,067, 260,067, 270,067
+and 520,067 tokens, so 262,144 is the advertised window, not a hard ceiling.
 
 ### Thinking levels
 
