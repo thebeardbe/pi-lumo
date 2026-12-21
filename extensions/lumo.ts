@@ -28,17 +28,21 @@ import {
 
 import {
   APERTUS_CONTEXT_WINDOW,
+  applyProbeLimit,
   buildProviderConfig,
   clearContextWindow,
   ENV_CONTEXT_WINDOW,
+  isLumoTierModel,
   learnContextWindow,
   parseContextLimit,
   parsePlanCommand,
   PLAN_CHOICES,
   probeContextLimit,
   readState,
+  recordProbeOutcome,
   resolveContextWindow,
   selectContextWindow,
+  shouldAutoProbe,
   STATE_FILE_NAME,
   writeState,
   type LumoState,
@@ -49,16 +53,35 @@ const PROVIDER_ID = "lumo";
 const MENU_AUTO = "Auto: detect my account's limit";
 const MENU_DETECT = "Detect now (sends one oversized probe, rejected free)";
 
+type ProbeMode = "background" | "explicit";
+
+type DetectionOutcome =
+  | {
+      kind: "limit";
+      contextWindow: number;
+      keptSelection: boolean;
+      alreadyKnown: boolean;
+      selected?: number;
+    }
+  | { kind: "accepted"; detail: string }
+  | { kind: "failed"; detail: string }
+  | { kind: "skipped"; detail: string };
+
+interface ActiveProbe {
+  explicit: boolean;
+  promise: Promise<DetectionOutcome>;
+}
+
 function log(message: string): void {
   console.error(`[pi-lumo] ${message}`);
 }
 
-/** The API key used for probing: env first, then the stored `/login` credential. */
+/** The API key used for probing: stored `/login` credential first, then env, matching pi's request auth. */
 function resolveProbeApiKey(): string | undefined {
-  const fromEnv = process.env.LUMO_API_KEY?.trim();
-  if (fromEnv) return fromEnv;
   const credential = readStoredCredential(PROVIDER_ID);
   if (credential?.type === "api_key" && credential.key) return credential.key;
+  const fromEnv = process.env.LUMO_API_KEY?.trim();
+  if (fromEnv) return fromEnv;
   if (credential) log(`stored ${PROVIDER_ID} credential is not an API key (${credential.type}); cannot probe`);
   return undefined;
 }
@@ -67,7 +90,7 @@ export default function (pi: ExtensionAPI) {
   const statePath = join(getAgentDir(), STATE_FILE_NAME);
   let state: LumoState = readState(statePath);
   let effective = resolveContextWindow(state, process.env[ENV_CONTEXT_WINDOW]);
-  let detectionRunning = false;
+  let activeProbe: ActiveProbe | undefined;
 
   const applyProvider = (): void => {
     try {
@@ -112,38 +135,85 @@ export default function (pi: ExtensionAPI) {
 
   applyProvider();
 
-  const runDetection = async (ctx?: ExtensionContext): Promise<void> => {
-    if (detectionRunning) return;
-    detectionRunning = true;
-    try {
-      const apiKey = resolveProbeApiKey();
-      if (!apiKey) {
-        log("no Lumo API key available; skipping context window probe until after /login");
-        return;
-      }
-      const result = await probeContextLimit(apiKey);
-      if (result.kind === "limit") {
-        const update = learnContextWindow(state, result.contextWindow);
-        if (!update.changed) {
-          notify(ctx, `Lumo context window: ${result.contextWindow} tokens (already known)`);
+  const executeProbe = async (probe: ActiveProbe, ctx?: ExtensionContext): Promise<DetectionOutcome> => {
+    const apiKey = resolveProbeApiKey();
+    if (!apiKey) {
+      return { kind: "skipped", detail: "no Lumo API key available; run /login or set LUMO_API_KEY, then /lumo-plan detect" };
+    }
+    const result = await probeContextLimit(apiKey);
+    if (result.kind === "limit") {
+      const applied = applyProbeLimit(state, result.contextWindow, { background: !probe.explicit });
+      persistAndApply(applied.update, ctx);
+      return {
+        kind: "limit",
+        contextWindow: result.contextWindow,
+        keptSelection: applied.keptSelection,
+        alreadyKnown: applied.alreadyKnown,
+        selected: state.selected,
+      };
+    }
+    if (result.kind === "accepted") {
+      persistAndApply(recordProbeOutcome(state, "accepted"), ctx);
+      return { kind: "accepted", detail: result.detail };
+    }
+    persistAndApply(recordProbeOutcome(state, "failed"), ctx);
+    return { kind: "failed", detail: result.detail };
+  };
+
+  const startProbe = (explicit: boolean, ctx?: ExtensionContext): ActiveProbe => {
+    const probe: ActiveProbe = { explicit, promise: Promise.resolve({ kind: "skipped", detail: "" }) };
+    probe.promise = executeProbe(probe, ctx)
+      .catch((error): DetectionOutcome => {
+        log(`detection failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+        return { kind: "failed", detail: error instanceof Error ? error.message : String(error) };
+      })
+      .finally(() => {
+        if (activeProbe === probe) activeProbe = undefined;
+      });
+    activeProbe = probe;
+    return probe;
+  };
+
+  const reportDetection = (ctx: ExtensionContext | undefined, outcome: DetectionOutcome, mode: ProbeMode): void => {
+    switch (outcome.kind) {
+      case "limit":
+        if (outcome.keptSelection) {
+          const message = `Lumo probe reported ${outcome.contextWindow} tokens; keeping your explicit /lumo-plan choice of ${outcome.selected} tokens`;
+          log(message);
+          notify(ctx, message);
           return;
         }
-        persistAndApply(update, ctx);
-        notify(ctx, `Lumo context window detected: ${result.contextWindow} tokens`);
+        if (outcome.alreadyKnown) {
+          notify(ctx, `Lumo context window: ${outcome.contextWindow} tokens (already known)`);
+          return;
+        }
+        notify(ctx, `Lumo context window detected: ${outcome.contextWindow} tokens`);
         return;
-      }
-      if (result.kind === "accepted") {
-        log(`probe: ${result.detail}`);
-        notify(ctx, `Lumo probe: ${result.detail}`);
+      case "accepted":
+        log(`probe: ${outcome.detail}`);
+        notify(ctx, `Lumo probe: ${outcome.detail}`);
         return;
-      }
-      log(`probe failed: ${result.detail}`);
-      notify(ctx, `Lumo context probe failed: ${result.detail}`, "error");
-    } catch (error) {
-      log(`detection failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
-    } finally {
-      detectionRunning = false;
+      case "failed":
+        log(`probe failed: ${outcome.detail}`);
+        notify(ctx, `Lumo context probe failed: ${outcome.detail}`, "error");
+        return;
+      case "skipped":
+        log(`probe skipped: ${outcome.detail}`);
+        if (mode === "explicit") notify(ctx, `Lumo context probe skipped: ${outcome.detail}`, "error");
+        return;
     }
+  };
+
+  const runDetection = async (ctx: ExtensionContext | undefined, mode: ProbeMode): Promise<void> => {
+    let probe = activeProbe;
+    if (probe) {
+      if (mode === "explicit") probe.explicit = true;
+      log("context window probe already running; waiting for its result");
+    } else {
+      probe = startProbe(mode === "explicit", ctx);
+    }
+    const outcome = await probe.promise;
+    reportDetection(ctx, outcome, mode);
   };
 
   const statusLine = (): string =>
@@ -151,29 +221,26 @@ export default function (pi: ExtensionAPI) {
     `apertus-15: ${APERTUS_CONTEXT_WINDOW} tokens (enforced); state: ${statePath}`;
 
   pi.on("session_start", async (_event, ctx) => {
-    const needsDetection =
-      state.selected === undefined &&
-      state.detected === undefined &&
-      resolveContextWindow(state, process.env[ENV_CONTEXT_WINDOW]).source === "default";
-    if (!needsDetection) return;
+    if (!shouldAutoProbe(state, process.env[ENV_CONTEXT_WINDOW])) return;
     // Background probe: never blocks startup and never throws into pi.
-    void runDetection(ctx).catch((error) => {
+    void runDetection(ctx, "background").catch((error) => {
       log(`background detection failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   });
 
   pi.on("message_end", async (event, ctx) => {
     const message = event.message as
-      | { role?: string; provider?: string; stopReason?: string; errorMessage?: string }
+      | { role?: string; provider?: string; model?: string; stopReason?: string; errorMessage?: string }
       | undefined;
     if (message?.role !== "assistant") return;
     if (message.provider !== PROVIDER_ID) return;
+    if (!isLumoTierModel(message.model)) return;
     if (message.stopReason !== "error" || !message.errorMessage) return;
     const limit = parseContextLimit(message.errorMessage);
     if (limit === undefined) return;
     const update = learnContextWindow(state, limit);
     if (!update.changed) return;
-    log(`API error reported a ${limit}-token context window`);
+    log(`API error on ${message.model} reported a ${limit}-token context window`);
     persistAndApply(update, ctx);
     notify(ctx, `Lumo context window: ${limit} tokens (learned from the API error)`);
   });
@@ -206,12 +273,12 @@ export default function (pi: ExtensionAPI) {
           const update = clearContextWindow(state);
           if (update.changed) persistAndApply(update, ctx);
           notify(ctx, "Lumo context window: auto, probing your account");
-          await runDetection(ctx);
+          await runDetection(ctx, "explicit");
           return;
         }
         case "detect":
           notify(ctx, "Probing Lumo for your account's context window");
-          await runDetection(ctx);
+          await runDetection(ctx, "explicit");
           return;
         case "menu": {
           if (!ctx.hasUI) {
@@ -225,11 +292,11 @@ export default function (pi: ExtensionAPI) {
             const update = clearContextWindow(state);
             if (update.changed) persistAndApply(update, ctx);
             notify(ctx, "Lumo context window: auto, probing your account");
-            await runDetection(ctx);
+            await runDetection(ctx, "explicit");
             return;
           }
           if (picked === MENU_DETECT) {
-            await runDetection(ctx);
+            await runDetection(ctx, "explicit");
             return;
           }
           const choice = PLAN_CHOICES.find((entry) => entry.label === picked);

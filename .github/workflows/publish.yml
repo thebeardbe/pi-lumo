@@ -18,8 +18,22 @@ jobs:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
           package-manager-cache: false
+      - name: Check tag matches package.json version
+        run: |
+          if [[ "$GITHUB_REF_NAME" != v* ]]; then
+            echo "::error::Expected a vX.Y.Z tag, got ${GITHUB_REF_NAME}" >&2
+            exit 1
+          fi
+          tag_version="${GITHUB_REF_NAME#v}"
+          package_version="$(node -p "JSON.parse(require('fs').readFileSync('package.json', 'utf8')).version")"
+          if [ "$tag_version" != "$package_version" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match package.json version ${package_version}" >&2
+            exit 1
+          fi
       # Trusted publishing (OIDC) needs npm 11.5.1 or later.
       - run: npm install --global npm@latest
       - run: node --version && npm --version
+      - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm publish

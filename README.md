@@ -58,17 +58,34 @@ that is not configurable.
 
 The package ships 524,288 for the Lumo tiers and adapts to your account:
 
-1. **Automatic detection on first start.** When no value is saved yet, the
-extension sends one deliberately oversized prompt (5,000,000 filler tokens
-to `lumo-lite`) and reads the enforced limit from the 400 response. That
-request is rejected before generation and is not billed; it runs in the
-background and never blocks startup. An accepted response (an account
-allowing more than the probe) is reported and ignored rather than billed
-again.
-2. **Learning from the API error.** If any later request overflows, Lumo's
-error names the limit, and the extension saves it and re-registers the
-provider. pi's overflow recovery compacts and retries that turn, so a wrong
-guess costs one retry, not a failed session.
+1. **Automatic detection on start.** When no explicit choice, detected value
+or environment override is in effect, the extension sends one deliberately
+oversized prompt (5,000,000 filler tokens to `lumo-lite`) and reads the
+enforced limit from the 400 response. That request is rejected before
+generation and is not billed; it runs in the background and never blocks
+startup. The probe resolves the API key the same way pi's requests do: the
+stored `/login` credential first, then `LUMO_API_KEY`.
+
+The result and its timestamp are saved in the state file:
+
+- **limit**: the reported limit is saved as the detected value.
+- **accepted**: reported and remembered. The extension never probes
+  automatically again until `/lumo-plan auto` resets the state, because an
+  accepted 5,000,000-token probe can be billed.
+- **failed**: reported and remembered. Automatic probing retries at most once
+  every 24 hours after a failure.
+
+If you make an explicit `/lumo-plan` choice while a background probe is still
+running, the choice is kept when the probe finishes and is not overwritten or
+cleared; the extension reports and logs that the explicit choice was kept. An
+explicit `/lumo-plan detect` or a real `lumo-lite`/`lumo-max` overflow error
+may still replace a contradicting choice.
+
+2. **Learning from the API error.** If a later `lumo-lite` or `lumo-max`
+request overflows, Lumo's error names the limit, and the extension saves it
+and re-registers the provider. `apertus-15` overflow errors are ignored: its
+131,072-token window is fixed and enforced. pi's overflow recovery compacts
+and retries that turn, so a wrong guess costs one retry, not a failed session.
 3. **Manual control with `/lumo-plan`.** No argument opens a picker (512k /
 256k / 128k / auto / detect). Arguments work too:
 
@@ -77,17 +94,26 @@ guess costs one retry, not a failed session.
 /lumo-plan 512k        # Visionary, Lumo Ultra, Lumo Business
 /lumo-plan 256k        # other paid plans
 /lumo-plan 128k        # conservative
-/lumo-plan auto        # forget the choice and probe again
-/lumo-plan detect      # probe now (one oversized request, rejected free)
+/lumo-plan auto        # clear choice, detected value and probe markers, then probe again
+/lumo-plan detect      # probe now and update the stored probe outcome
 ```
+
+`/lumo-plan detect` always probes immediately, even after an accepted or
+failed probe, and updates the stored outcome. If a probe is already running,
+it waits for that probe to finish and reports its result instead of returning
+silently.
 
 4. **`LUMO_CONTEXT_WINDOW` environment variable** sets the Lumo-tier window
 for a machine without a state file (useful in Nix or CI). Precedence is:
 explicit `/lumo-plan` choice, then the environment, then the detected value,
 then the 524,288 default.
 
-The value is saved per machine in `~/.pi/agent/lumo.json`. Power users can
-also override it from `models.json`, which sits above extension models:
+The value and probe outcome are saved per machine in `~/.pi/agent/lumo.json`.
+The state file is not keyed by API key: one Lumo account per machine is
+assumed. Writes are atomic (a temporary file in the same directory, then a
+rename over the target) so a crash cannot leave a half-written state file; a
+write failure is logged and the session continues. Power users can also
+override the value from `models.json`, which sits above extension models:
 
 ```json
 {
@@ -179,12 +205,15 @@ context room left anyway.
 ## Development
 
 ```sh
-npm test          # node --test, no dependencies, no build step
+npm ci            # install dev tooling from package-lock.json
+npm run typecheck # tsc --noEmit over src and extensions
+npm test          # node --test, native TypeScript type stripping
 pi -e .           # load this checkout in a pi session
 ```
 
-TypeScript is loaded directly by pi; there is no build step and there are no
-runtime dependencies.
+TypeScript is loaded directly by pi and Node's native type stripping, which
+requires Node 22.18 or later; there is no build step and there are no runtime
+dependencies. The typecheck covers `src` and `extensions`.
 
 Issues and pull requests are welcome at
 <https://github.com/thebeardbe/pi-lumo>. If Lumo changes a model, a limit or a

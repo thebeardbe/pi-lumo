@@ -7,7 +7,7 @@
  * tested with plain `node --test`; only types are imported and erased.
  */
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 import type { ProviderConfig, ProviderModelConfig } from "@earendil-works/pi-coding-agent";
@@ -42,6 +42,16 @@ export const DEFAULT_LUMO_CONTEXT_WINDOW = 524288;
 /** Smallest and largest context window the extension accepts as a setting. */
 export const MIN_CONTEXT_WINDOW = 1024;
 export const MAX_CONTEXT_WINDOW = 10_000_000;
+
+/** Model ids registered under the provider. */
+export const LUMO_LITE_MODEL = "lumo-lite";
+export const LUMO_MAX_MODEL = "lumo-max";
+export const APERTUS_MODEL = "apertus-15";
+
+/** True for the two Lumo tiers whose context window is configurable. */
+export function isLumoTierModel(model: string | undefined): boolean {
+  return model === LUMO_LITE_MODEL || model === LUMO_MAX_MODEL;
+}
 
 export const MAX_OUTPUT_TOKENS = 32768;
 
@@ -89,7 +99,7 @@ export const PLAN_CHOICES = [
 ] as const;
 
 /** Probe settings: the model, padded payload size and timeout. */
-export const PROBE_MODEL = "lumo-lite";
+export const PROBE_MODEL = LUMO_LITE_MODEL;
 /**
  * The probe deliberately overshoots every known limit so the request is
  * rejected with the real ceiling instead of being generated and billed. One
@@ -99,6 +109,16 @@ export const PROBE_MODEL = "lumo-lite";
 export const PROBE_TOKENS = 5_000_000;
 export const PROBE_MAX_TOKENS = 4;
 export const PROBE_TIMEOUT_MS = 90_000;
+/** Minimum wait before retrying an automatic probe after a failed probe. */
+export const PROBE_FAILED_RETRY_MS = 24 * 60 * 60 * 1000;
+
+/** Result of the most recent probe attempt. */
+export type ProbeOutcome = "limit" | "accepted" | "failed";
+
+/** True when a value is a supported probe outcome marker. */
+export function isProbeOutcome(value: unknown): value is ProbeOutcome {
+  return value === "limit" || value === "accepted" || value === "failed";
+}
 
 /** Per-machine state persisted in `~/.pi/agent/lumo.json`. */
 export interface LumoState {
@@ -107,6 +127,10 @@ export interface LumoState {
   /** Value learned from a probe or from an API overflow error. */
   detected?: number;
   updatedAt?: string;
+  /** Time of the most recent probe attempt. */
+  probedAt?: string;
+  /** Outcome of the most recent probe attempt. */
+  probeOutcome?: ProbeOutcome;
 }
 
 export type ContextWindowSource = "selected" | "env" | "detected" | "default";
@@ -199,17 +223,32 @@ export function readState(path: string): LumoState {
   if (isContextWindow(record.selected)) state.selected = record.selected;
   if (isContextWindow(record.detected)) state.detected = record.detected;
   if (typeof record.updatedAt === "string") state.updatedAt = record.updatedAt;
+  if (typeof record.probedAt === "string" && Number.isFinite(Date.parse(record.probedAt))) {
+    state.probedAt = record.probedAt;
+  }
+  if (isProbeOutcome(record.probeOutcome)) state.probeOutcome = record.probeOutcome;
   return state;
 }
 
-/** Write the state file; returns false (after logging) when the write fails. */
+/** Write the state file atomically; returns false (after logging) when the write fails. */
 export function writeState(path: string, state: LumoState): boolean {
+  const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    writeFileSync(temporaryPath, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+    renameSync(temporaryPath, path);
     return true;
   } catch (error) {
     console.error(`[pi-lumo] could not write ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    try {
+      unlinkSync(temporaryPath);
+    } catch (cleanupError) {
+      if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") {
+        console.error(
+          `[pi-lumo] could not remove temporary state file ${temporaryPath}: ${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+        );
+      }
+    }
     return false;
   }
 }
@@ -218,8 +257,8 @@ export function writeState(path: string, state: LumoState): boolean {
 export interface StateUpdate {
   state: LumoState;
   changed: boolean;
-  /** "selected" when an explicit pick replaced the state, "detected" for a learned value. */
-  kind: "selected" | "detected";
+  /** "selected" for an explicit pick, "detected" for a learned value, "probe" for a marker update. */
+  kind: "selected" | "detected" | "probe";
 }
 
 /** Record an explicit `/lumo-plan` choice. */
@@ -233,9 +272,14 @@ export function selectContextWindow(state: LumoState, value: number, now = new D
   return { state: { ...state, selected: value, updatedAt: now.toISOString() }, changed: true, kind: "selected" };
 }
 
-/** Clear the explicit choice and the learned value so detection starts over. */
+/** Clear the explicit choice, learned value and probe markers so detection starts over. */
 export function clearContextWindow(state: LumoState, now = new Date()): StateUpdate {
-  if (state.selected === undefined && state.detected === undefined) {
+  if (
+    state.selected === undefined &&
+    state.detected === undefined &&
+    state.probedAt === undefined &&
+    state.probeOutcome === undefined
+  ) {
     return { state, changed: false, kind: "selected" };
   }
   return { state: { updatedAt: now.toISOString() }, changed: true, kind: "selected" };
@@ -256,6 +300,73 @@ export function learnContextWindow(state: LumoState, value: number, now = new Da
   const next: LumoState = { ...state, detected: value, updatedAt: now.toISOString() };
   if (conflictsWithSelection) next.selected = undefined;
   return { state: next, changed: true, kind: "detected" };
+}
+
+/** Record the outcome and timestamp of the most recent probe. */
+export function recordProbeOutcome(state: LumoState, outcome: ProbeOutcome, now = new Date()): StateUpdate {
+  const at = now.toISOString();
+  if (state.probeOutcome === outcome && state.probedAt === at) {
+    return { state, changed: false, kind: "probe" };
+  }
+  return {
+    state: { ...state, probeOutcome: outcome, probedAt: at, updatedAt: at },
+    changed: true,
+    kind: "probe",
+  };
+}
+
+/** Result of applying a limit reported by a probe. */
+export interface ProbeLimitUpdate {
+  update: StateUpdate;
+  keptSelection: boolean;
+  alreadyKnown: boolean;
+}
+
+/**
+ * Apply a limit reported by a probe. A background probe never overwrites or
+ * clears an explicit selection made while it was running; an explicit probe
+ * may replace a contradicting selection.
+ */
+export function applyProbeLimit(
+  state: LumoState,
+  value: number,
+  options: { background?: boolean } = {},
+  now = new Date(),
+): ProbeLimitUpdate {
+  if (!isContextWindow(value)) {
+    throw new Error(`context window out of range: ${value}`);
+  }
+  if (options.background && state.selected !== undefined) {
+    const recorded = recordProbeOutcome(state, "limit", now);
+    return { update: recorded, keptSelection: true, alreadyKnown: false };
+  }
+  const learned = learnContextWindow(state, value, now);
+  const recorded = recordProbeOutcome(learned.state, "limit", now);
+  return {
+    update: {
+      state: recorded.state,
+      changed: learned.changed || recorded.changed,
+      kind: "detected",
+    },
+    keptSelection: false,
+    alreadyKnown: !learned.changed,
+  };
+}
+
+/**
+ * True when session_start should start a background probe. No probe runs when
+ * a selection, detected value or environment override is in effect. An
+ * accepted probe is never retried automatically until `/lumo-plan auto`, and
+ * a failed probe is retried at most once every 24 hours.
+ */
+export function shouldAutoProbe(state: LumoState, envRaw: string | undefined, now = new Date()): boolean {
+  if (resolveContextWindow(state, envRaw).source !== "default") return false;
+  if (state.probeOutcome === "accepted") return false;
+  if (state.probeOutcome === "failed" && state.probedAt !== undefined) {
+    const probedAt = Date.parse(state.probedAt);
+    if (Number.isFinite(probedAt) && now.getTime() - probedAt < PROBE_FAILED_RETRY_MS) return false;
+  }
+  return true;
 }
 
 /** Parsed `/lumo-plan` argument. */
@@ -345,7 +456,7 @@ export function buildProviderConfig(lumoContextWindow: number): ProviderConfig {
   const chatModels: ChatModelConfig[] = [
     {
       type: "chat",
-      id: "lumo-lite",
+      id: LUMO_LITE_MODEL,
       name: "Lumo Lite",
       reasoning: true,
       thinkingLevelMap: THINKING_LEVEL_MAP,
@@ -357,7 +468,7 @@ export function buildProviderConfig(lumoContextWindow: number): ProviderConfig {
     },
     {
       type: "chat",
-      id: "lumo-max",
+      id: LUMO_MAX_MODEL,
       name: "Lumo Max",
       reasoning: true,
       thinkingLevelMap: THINKING_LEVEL_MAP,
@@ -369,7 +480,7 @@ export function buildProviderConfig(lumoContextWindow: number): ProviderConfig {
     },
     {
       type: "chat",
-      id: "apertus-15",
+      id: APERTUS_MODEL,
       name: "Apertus 1.5",
       // The API accepts reasoning_effort for apertus-15 but returns no reasoning
       // field and zero reasoning tokens at any level, so no thinking levels are
