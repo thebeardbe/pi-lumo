@@ -124,6 +124,8 @@ export function isProbeOutcome(value: unknown): value is ProbeOutcome {
 export interface LumoState {
   /** Explicit choice made through `/lumo-plan`. Wins over everything else. */
   selected?: number;
+  /** Time of the explicit selection, used to keep choices made during a probe. */
+  selectedAt?: string;
   /** Value learned from a probe or from an API overflow error. */
   detected?: number;
   updatedAt?: string;
@@ -221,6 +223,9 @@ export function readState(path: string): LumoState {
   const record = parsed as Record<string, unknown>;
   const state: LumoState = {};
   if (isContextWindow(record.selected)) state.selected = record.selected;
+  if (typeof record.selectedAt === "string" && Number.isFinite(Date.parse(record.selectedAt))) {
+    state.selectedAt = record.selectedAt;
+  }
   if (isContextWindow(record.detected)) state.detected = record.detected;
   if (typeof record.updatedAt === "string") state.updatedAt = record.updatedAt;
   if (typeof record.probedAt === "string" && Number.isFinite(Date.parse(record.probedAt))) {
@@ -269,13 +274,19 @@ export function selectContextWindow(state: LumoState, value: number, now = new D
   if (state.selected === value) {
     return { state, changed: false, kind: "selected" };
   }
-  return { state: { ...state, selected: value, updatedAt: now.toISOString() }, changed: true, kind: "selected" };
+  const at = now.toISOString();
+  return {
+    state: { ...state, selected: value, selectedAt: at, updatedAt: at },
+    changed: true,
+    kind: "selected",
+  };
 }
 
 /** Clear the explicit choice, learned value and probe markers so detection starts over. */
 export function clearContextWindow(state: LumoState, now = new Date()): StateUpdate {
   if (
     state.selected === undefined &&
+    state.selectedAt === undefined &&
     state.detected === undefined &&
     state.probedAt === undefined &&
     state.probeOutcome === undefined
@@ -289,16 +300,32 @@ export function clearContextWindow(state: LumoState, now = new Date()): StateUpd
  * Record a limit the API reported (probe or overflow error). An explicit
  * choice that disagrees is dropped because the API has just contradicted it.
  */
-export function learnContextWindow(state: LumoState, value: number, now = new Date()): StateUpdate {
+export function learnContextWindow(
+  state: LumoState,
+  value: number,
+  now = new Date(),
+  options: { keepSelection?: boolean } = {},
+): StateUpdate {
   if (!isContextWindow(value)) {
     throw new Error(`context window out of range: ${value}`);
   }
   const conflictsWithSelection = state.selected !== undefined && state.selected !== value;
+  if (options.keepSelection) {
+    if (state.detected === value) return { state, changed: false, kind: "detected" };
+    return {
+      state: { ...state, detected: value, updatedAt: now.toISOString() },
+      changed: true,
+      kind: "detected",
+    };
+  }
   if (!conflictsWithSelection && (state.detected === value || state.selected === value)) {
     return { state, changed: false, kind: "detected" };
   }
   const next: LumoState = { ...state, detected: value, updatedAt: now.toISOString() };
-  if (conflictsWithSelection) next.selected = undefined;
+  if (conflictsWithSelection) {
+    next.selected = undefined;
+    next.selectedAt = undefined;
+  }
   return { state: next, changed: true, kind: "detected" };
 }
 
@@ -322,21 +349,53 @@ export interface ProbeLimitUpdate {
   alreadyKnown: boolean;
 }
 
+/** Options for applying a limit reported by a probe. */
+export interface ProbeLimitOptions {
+  background?: boolean;
+  /** When the probe started; selections made at or after this time are kept. */
+  startedAt?: Date | string | number;
+}
+
+function timestampOf(value: Date | string | number): number {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  return Date.parse(value);
+}
+
 /**
  * Apply a limit reported by a probe. A background probe never overwrites or
- * clears an explicit selection made while it was running; an explicit probe
- * may replace a contradicting selection.
+ * clears an explicit selection, and neither kind of probe clears a selection
+ * made while it was in flight. The learned value is still recorded as
+ * detected; resolution precedence keeps the selection in effect. A foreground
+ * probe may replace a selection that existed before the probe started.
  */
 export function applyProbeLimit(
   state: LumoState,
   value: number,
-  options: { background?: boolean } = {},
+  options: ProbeLimitOptions = {},
   now = new Date(),
 ): ProbeLimitUpdate {
   if (!isContextWindow(value)) {
     throw new Error(`context window out of range: ${value}`);
   }
-  if (options.background && state.selected !== undefined) {
+  const selectedTime = state.selectedAt === undefined ? Number.NaN : Date.parse(state.selectedAt);
+  const startedTime = options.startedAt === undefined ? Number.NaN : timestampOf(options.startedAt);
+  const selectedDuringProbe =
+    Number.isFinite(selectedTime) && Number.isFinite(startedTime) && selectedTime >= startedTime;
+  if (state.selected !== undefined && selectedDuringProbe) {
+    const learned = learnContextWindow(state, value, now, { keepSelection: true });
+    const recorded = recordProbeOutcome(learned.state, "limit", now);
+    return {
+      update: {
+        state: recorded.state,
+        changed: learned.changed || recorded.changed,
+        kind: learned.changed ? "detected" : "probe",
+      },
+      keptSelection: true,
+      alreadyKnown: !learned.changed,
+    };
+  }
+  if (options.background === true && state.selected !== undefined) {
     const recorded = recordProbeOutcome(state, "limit", now);
     return { update: recorded, keptSelection: true, alreadyKnown: false };
   }

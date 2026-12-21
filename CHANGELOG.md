@@ -4,9 +4,11 @@
 
 - Limit error-based context learning to `lumo-lite` and `lumo-max`; ignore
   `apertus-15` overflow errors, whose fixed 131072-token window never changes.
-- Keep an explicit `/lumo-plan` choice when a background probe finishes later,
-  while still allowing explicit `/lumo-plan detect` and Lumo-tier overflow
-  errors to replace a contradicting choice.
+- Keep an explicit `/lumo-plan` choice made while a probe is in flight: a
+  background or explicit probe can replace only a selection that existed before
+  the probe started, and otherwise records the learned value as detected while
+  leaving the selection in place. Lumo-tier overflow errors still replace a
+  contradicting choice.
 - Resolve the probe API key the way pi's requests do: stored `/login`
   credential first, then `LUMO_API_KEY`.
 - Persist the probe outcome and timestamp in `~/.pi/agent/lumo.json`. Automatic
@@ -16,6 +18,10 @@
   selection, detected value and probe markers before probing again.
 - Make `/lumo-plan detect` await an in-flight probe and report its result
   instead of returning silently.
+- Report each probe result once (one stderr line without a UI, one notification
+  with a UI), including when an explicit `/lumo-plan detect` joins an in-flight
+  probe; include `tests` in the typecheck, pin `@types/node` to 22, and note the
+  concurrent-session state-file caveat in the README.
 - Write the state file atomically with a temporary file and rename.
 - Add a TypeScript typecheck gate, `package-lock.json`, `npm ci` and typecheck
   to CI, a tag/version check before publishing, and require Node 22.18 or later

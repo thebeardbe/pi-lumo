@@ -67,9 +67,16 @@ type DetectionOutcome =
   | { kind: "failed"; detail: string }
   | { kind: "skipped"; detail: string };
 
+interface ProbeReporter {
+  ctx: ExtensionContext | undefined;
+  mode: ProbeMode;
+}
+
 interface ActiveProbe {
   explicit: boolean;
+  startedAt: Date;
   promise: Promise<DetectionOutcome>;
+  reporter: ProbeReporter;
 }
 
 function log(message: string): void {
@@ -104,26 +111,38 @@ export default function (pi: ExtensionAPI) {
     }
   };
 
-  const notify = (ctx: ExtensionContext | undefined, message: string, kind: "info" | "error" = "info"): void => {
+  const notify = (
+    ctx: ExtensionContext | undefined,
+    message: string,
+    kind: "info" | "error" = "info",
+    options: { alreadyLogged?: boolean } = {},
+  ): void => {
+    let notified = false;
     try {
       if (ctx?.hasUI) {
         ctx.ui.notify(message, kind);
-        return;
+        notified = true;
       }
     } catch (error) {
       // The session can end while a background probe is still running; the
       // log line below is then the only way to report the result.
       log(`could not reach the session (${error instanceof Error ? error.message : String(error)})`);
     }
-    log(message);
+    if (!notified && !options.alreadyLogged) log(message);
   };
 
-  const persistAndApply = (update: StateUpdate, ctx?: ExtensionContext): void => {
+  const persistAndApply = (
+    update: StateUpdate,
+    ctx?: ExtensionContext,
+    options: { logChange?: boolean } = {},
+  ): void => {
     state = update.state;
     writeState(statePath, state);
     effective = resolveContextWindow(state, process.env[ENV_CONTEXT_WINDOW]);
     applyProvider();
-    log(`context window for lumo-lite and lumo-max: ${effective.contextWindow} (${effective.source})`);
+    if (options.logChange !== false) {
+      log(`context window for lumo-lite and lumo-max: ${effective.contextWindow} (${effective.source})`);
+    }
     if (effective.source === "env" && update.kind === "detected" && effective.contextWindow !== state.detected) {
       notify(
         ctx,
@@ -135,15 +154,21 @@ export default function (pi: ExtensionAPI) {
 
   applyProvider();
 
-  const executeProbe = async (probe: ActiveProbe, ctx?: ExtensionContext): Promise<DetectionOutcome> => {
+  const executeProbe = async (probe: ActiveProbe): Promise<DetectionOutcome> => {
     const apiKey = resolveProbeApiKey();
     if (!apiKey) {
       return { kind: "skipped", detail: "no Lumo API key available; run /login or set LUMO_API_KEY, then /lumo-plan detect" };
     }
     const result = await probeContextLimit(apiKey);
+    const ctx = probe.reporter.ctx;
     if (result.kind === "limit") {
-      const applied = applyProbeLimit(state, result.contextWindow, { background: !probe.explicit });
-      persistAndApply(applied.update, ctx);
+      const applied = applyProbeLimit(state, result.contextWindow, {
+        background: !probe.explicit,
+        startedAt: probe.startedAt,
+      });
+      // With no UI the probe result below is the single stderr line; avoid a
+      // second state-change line for the same outcome.
+      persistAndApply(applied.update, ctx, { logChange: ctx?.hasUI === true });
       return {
         kind: "limit",
         contextWindow: result.contextWindow,
@@ -153,16 +178,21 @@ export default function (pi: ExtensionAPI) {
       };
     }
     if (result.kind === "accepted") {
-      persistAndApply(recordProbeOutcome(state, "accepted"), ctx);
+      persistAndApply(recordProbeOutcome(state, "accepted"), ctx, { logChange: ctx?.hasUI === true });
       return { kind: "accepted", detail: result.detail };
     }
-    persistAndApply(recordProbeOutcome(state, "failed"), ctx);
+    persistAndApply(recordProbeOutcome(state, "failed"), ctx, { logChange: ctx?.hasUI === true });
     return { kind: "failed", detail: result.detail };
   };
 
-  const startProbe = (explicit: boolean, ctx?: ExtensionContext): ActiveProbe => {
-    const probe: ActiveProbe = { explicit, promise: Promise.resolve({ kind: "skipped", detail: "" }) };
-    probe.promise = executeProbe(probe, ctx)
+  const startProbe = (explicit: boolean, reporter: ProbeReporter): ActiveProbe => {
+    const probe: ActiveProbe = {
+      explicit,
+      startedAt: new Date(),
+      reporter,
+      promise: Promise.resolve({ kind: "skipped", detail: "" }),
+    };
+    probe.promise = executeProbe(probe)
       .catch((error): DetectionOutcome => {
         log(`detection failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
         return { kind: "failed", detail: error instanceof Error ? error.message : String(error) };
@@ -180,7 +210,7 @@ export default function (pi: ExtensionAPI) {
         if (outcome.keptSelection) {
           const message = `Lumo probe reported ${outcome.contextWindow} tokens; keeping your explicit /lumo-plan choice of ${outcome.selected} tokens`;
           log(message);
-          notify(ctx, message);
+          notify(ctx, message, "info", { alreadyLogged: true });
           return;
         }
         if (outcome.alreadyKnown) {
@@ -191,28 +221,35 @@ export default function (pi: ExtensionAPI) {
         return;
       case "accepted":
         log(`probe: ${outcome.detail}`);
-        notify(ctx, `Lumo probe: ${outcome.detail}`);
+        notify(ctx, `Lumo probe: ${outcome.detail}`, "info", { alreadyLogged: true });
         return;
       case "failed":
         log(`probe failed: ${outcome.detail}`);
-        notify(ctx, `Lumo context probe failed: ${outcome.detail}`, "error");
+        notify(ctx, `Lumo context probe failed: ${outcome.detail}`, "error", { alreadyLogged: true });
         return;
       case "skipped":
         log(`probe skipped: ${outcome.detail}`);
-        if (mode === "explicit") notify(ctx, `Lumo context probe skipped: ${outcome.detail}`, "error");
+        if (mode === "explicit") {
+          notify(ctx, `Lumo context probe skipped: ${outcome.detail}`, "error", { alreadyLogged: true });
+        }
         return;
     }
   };
 
   const runDetection = async (ctx: ExtensionContext | undefined, mode: ProbeMode): Promise<void> => {
+    const reporter: ProbeReporter = { ctx, mode };
     let probe = activeProbe;
     if (probe) {
-      if (mode === "explicit") probe.explicit = true;
+      if (mode === "explicit") {
+        probe.explicit = true;
+        if (probe.reporter.mode !== "explicit") probe.reporter = reporter;
+      }
       log("context window probe already running; waiting for its result");
     } else {
-      probe = startProbe(mode === "explicit", ctx);
+      probe = startProbe(mode === "explicit", reporter);
     }
     const outcome = await probe.promise;
+    if (probe.reporter !== reporter) return;
     reportDetection(ctx, outcome, mode);
   };
 

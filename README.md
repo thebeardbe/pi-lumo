@@ -75,11 +75,13 @@ The result and its timestamp are saved in the state file:
 - **failed**: reported and remembered. Automatic probing retries at most once
   every 24 hours after a failure.
 
-If you make an explicit `/lumo-plan` choice while a background probe is still
-running, the choice is kept when the probe finishes and is not overwritten or
-cleared; the extension reports and logs that the explicit choice was kept. An
-explicit `/lumo-plan detect` or a real `lumo-lite`/`lumo-max` overflow error
-may still replace a contradicting choice.
+If you make an explicit `/lumo-plan` choice while a probe (background or
+explicit) is still running, the choice is kept when the probe finishes: the
+probe's limit is saved as the detected value, the selection stays in place, and
+the extension reports that the explicit choice was kept. A probe can replace a
+contradicting selection only if that selection existed before the probe
+started, so `/lumo-plan detect` still overrides an earlier choice. A real
+`lumo-lite`/`lumo-max` overflow error may still drop a contradicting choice.
 
 2. **Learning from the API error.** If a later `lumo-lite` or `lumo-max`
 request overflows, Lumo's error names the limit, and the extension saves it
@@ -110,9 +112,12 @@ then the 524,288 default.
 
 The value and probe outcome are saved per machine in `~/.pi/agent/lumo.json`.
 The state file is not keyed by API key: one Lumo account per machine is
-assumed. Writes are atomic (a temporary file in the same directory, then a
-rename over the target) so a crash cannot leave a half-written state file; a
-write failure is logged and the session continues. Power users can also
+assumed. It also assumes one pi session at a time per machine: each session
+rewrites the whole file from the state it loaded at startup, so two sessions
+running at the same time can overwrite each other's updates. Writes are atomic
+(a temporary file in the same directory, then a rename over the target) so a
+crash cannot leave a half-written state file; a write failure is logged and the
+session continues. Power users can also
 override the value from `models.json`, which sits above extension models:
 
 ```json
@@ -206,14 +211,14 @@ context room left anyway.
 
 ```sh
 npm ci            # install dev tooling from package-lock.json
-npm run typecheck # tsc --noEmit over src and extensions
+npm run typecheck # tsc --noEmit over src, extensions and tests
 npm test          # node --test, native TypeScript type stripping
 pi -e .           # load this checkout in a pi session
 ```
 
 TypeScript is loaded directly by pi and Node's native type stripping, which
 requires Node 22.18 or later; there is no build step and there are no runtime
-dependencies. The typecheck covers `src` and `extensions`.
+dependencies. The typecheck covers `src`, `extensions` and `tests`.
 
 Issues and pull requests are welcome at
 <https://github.com/thebeardbe/pi-lumo>. If Lumo changes a model, a limit or a

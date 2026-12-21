@@ -101,6 +101,7 @@ test("selectContextWindow records an explicit choice with an ISO timestamp", () 
   assert.equal(update.changed, true);
   assert.equal(update.kind, "selected");
   assert.equal(update.state.selected, 262144);
+  assert.equal(update.state.selectedAt, NOW.toISOString());
   assert.equal(update.state.updatedAt, NOW.toISOString());
 });
 
@@ -121,6 +122,7 @@ test("selectContextWindow rejects out-of-range values", () => {
 test("clearContextWindow clears selection, detected value and probe markers", () => {
   const state: LumoState = {
     selected: 524288,
+    selectedAt: "2026-12-20T00:00:00.000Z",
     detected: 262144,
     probedAt: "2026-12-20T00:00:00.000Z",
     probeOutcome: "failed",
@@ -226,6 +228,72 @@ test("applyProbeLimit foreground may replace a contradicting explicit selection"
   assert.equal(applied.keptSelection, false);
   assert.equal(applied.update.state.selected, undefined);
   assert.equal(applied.update.state.detected, 262144);
+});
+
+test("applyProbeLimit foreground may replace a selection that predates the probe", () => {
+  const applied = applyProbeLimit(
+    { selected: 524288, selectedAt: "2026-12-21T11:59:00.000Z" },
+    262144,
+    { startedAt: NOW },
+    NOW,
+  );
+  assert.equal(applied.keptSelection, false);
+  assert.equal(applied.update.state.selected, undefined);
+  assert.equal(applied.update.state.selectedAt, undefined);
+  assert.equal(applied.update.state.detected, 262144);
+});
+
+test("applyProbeLimit treats an older selection without a timestamp as predating the probe", () => {
+  const applied = applyProbeLimit({ selected: 524288 }, 262144, { startedAt: NOW }, NOW);
+  assert.equal(applied.keptSelection, false);
+  assert.equal(applied.update.state.selected, undefined);
+  assert.equal(applied.update.state.detected, 262144);
+});
+
+test("applyProbeLimit keeps a selection made during a foreground probe and records the detected value", () => {
+  const startedAt = new Date(NOW.getTime() - 60_000);
+  const applied = applyProbeLimit(
+    { selected: 524288, selectedAt: NOW.toISOString() },
+    262144,
+    { startedAt },
+    NOW,
+  );
+  assert.equal(applied.keptSelection, true);
+  assert.equal(applied.alreadyKnown, false);
+  assert.equal(applied.update.state.selected, 524288);
+  assert.equal(applied.update.state.selectedAt, NOW.toISOString());
+  assert.equal(applied.update.state.detected, 262144);
+  assert.equal(applied.update.state.probeOutcome, "limit");
+  assert.deepEqual(resolveContextWindow(applied.update.state, undefined), {
+    contextWindow: 524288,
+    source: "selected",
+  });
+});
+
+test("applyProbeLimit keeps a selection made at the exact probe start instant", () => {
+  const applied = applyProbeLimit(
+    { selected: 131072, selectedAt: NOW.toISOString() },
+    262144,
+    { startedAt: NOW },
+    NOW,
+  );
+  assert.equal(applied.keptSelection, true);
+  assert.equal(applied.update.state.selected, 131072);
+  assert.equal(applied.update.state.detected, 262144);
+});
+
+test("applyProbeLimit background probe keeps an in-flight selection and records detected", () => {
+  const startedAt = new Date(NOW.getTime() - 60_000);
+  const applied = applyProbeLimit(
+    { selected: 524288, selectedAt: NOW.toISOString() },
+    262144,
+    { background: true, startedAt },
+    NOW,
+  );
+  assert.equal(applied.keptSelection, true);
+  assert.equal(applied.update.state.selected, 524288);
+  assert.equal(applied.update.state.detected, 262144);
+  assert.equal(applied.update.state.probeOutcome, "limit");
 });
 
 test("applyProbeLimit background keeps an explicit selection intact", () => {

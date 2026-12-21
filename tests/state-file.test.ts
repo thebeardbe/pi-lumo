@@ -26,6 +26,7 @@ test("state file round-trips all fields and creates missing parent directories",
     const path = join(dir, "nested", "deeper", "lumo.json");
     const state = {
       selected: 262144,
+      selectedAt: "2026-12-21T00:00:00.000Z",
       detected: 131072,
       updatedAt: "2026-12-21T00:00:00.000Z",
       probedAt: "2026-12-20T12:00:00.000Z",
@@ -89,6 +90,7 @@ test("ignores invalid and unknown persisted fields", () => {
       path,
       JSON.stringify({
         selected: "huge",
+        selectedAt: "not-a-date",
         detected: 262144,
         updatedAt: 42,
         probedAt: "not-a-date",

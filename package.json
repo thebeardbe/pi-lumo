@@ -42,7 +42,7 @@
     "node": ">=22.18"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12",
+    "@types/node": "^22",
     "typescript": "^7.1.2"
   }
 }

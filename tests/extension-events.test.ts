@@ -394,7 +394,8 @@ test("background probe vs /lumo-plan selection race keeps the explicit selection
 
   const state = h.state();
   assert.equal(state.selected, 524288, "explicit selection must survive the background probe");
-  assert.equal(state.detected, undefined);
+  assert.equal(typeof state.selectedAt, "string", "selection timestamp is persisted");
+  assert.equal(state.detected, 262144, "probe result is still recorded as detected");
   assert.equal(state.probeOutcome, "limit");
   assert.equal(session.lumoContextWindow(), 524288);
   assert.ok(session.notifications.some((entry) => entry.message.includes("262144 tokens; keeping your explicit /lumo-plan choice of 524288 tokens")));
@@ -441,7 +442,7 @@ test("background accepted probe also preserves an explicit selection", async (t)
   assert.equal(session.lumoContextWindow(), 524288);
 });
 
-test("an explicit /lumo-plan detect may apply the probe result over a selection made during the race", async (t) => {
+test("an explicit /lumo-plan detect keeps a selection made while the probe was in flight", async (t) => {
   const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
   t.after(() => h.cleanup());
   const session = h.newSession();
@@ -458,9 +459,119 @@ test("an explicit /lumo-plan detect may apply the probe result over a selection 
   await detectPromise;
 
   const state = h.state();
-  assert.equal(state.selected, undefined, "explicit detect may replace a contradicting selection");
+  assert.equal(state.selected, 524288, "a selection made during the probe must survive an explicit detect");
+  assert.equal(typeof state.selectedAt, "string");
+  assert.equal(state.detected, 262144, "the probe result is still recorded as detected");
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+  assert.ok(
+    session.notifications.some((entry) =>
+      entry.message.includes("keeping your explicit /lumo-plan choice of 524288 tokens"),
+    ),
+  );
+  assert.equal(
+    session.notifications.some((entry) => entry.message.includes("detected: 262144 tokens")),
+    false,
+    "the probe must not report the detected value as the applied window",
+  );
+});
+
+test("explicit detect started before a /lumo-plan selection keeps that selection", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const detectPromise = session.runCommand("detect");
+  await h.waitFor(() => h.fetchCalls.length === 1, "explicit probe started");
+  await session.runCommand("512k");
+  assert.equal(h.state().selected, 524288);
+  assert.equal(session.lumoContextWindow(), 524288);
+
+  pending.resolve(limitResponse(262144));
+  await detectPromise;
+
+  const state = h.state();
+  assert.equal(state.selected, 524288, "selection made while explicit detect is in flight must be kept");
+  assert.equal(typeof state.selectedAt, "string");
+  assert.equal(state.detected, 262144, "probe result is recorded as detected");
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+  assert.ok(
+    session.notifications.some((entry) =>
+      entry.message.includes("keeping your explicit /lumo-plan choice of 524288 tokens"),
+    ),
+  );
+});
+
+test("menu Detect started before a /lumo-plan selection keeps that selection", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+  const ctx = session.ctx({
+    hasUI: true,
+    select: (_prompt, labels) => labels.find((label) => label.startsWith("Detect now")),
+  });
+
+  const menuPromise = session.runCommand("", ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "menu probe started");
+  await session.runCommand("512k");
+  assert.equal(h.state().selected, 524288);
+
+  pending.resolve(limitResponse(262144));
+  await menuPromise;
+
+  const state = h.state();
+  assert.equal(state.selected, 524288, "selection made while menu Detect is in flight must be kept");
+  assert.equal(typeof state.selectedAt, "string");
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+  assert.ok(
+    session.notifications.some((entry) =>
+      entry.message.includes("keeping your explicit /lumo-plan choice of 524288 tokens"),
+    ),
+  );
+});
+
+test("an explicit detect may replace a timestamped selection that predates the probe", async (t) => {
+  const h = createHarness({
+    env: { LUMO_API_KEY: "test-key" },
+    state: { selected: 524288, selectedAt: "2026-12-20T00:00:00.000Z" },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  h.setFetchHandler(() => limitResponse(262144));
+
+  await session.runCommand("detect");
+
+  const state = h.state();
+  assert.equal(state.selected, undefined, "a selection made before the probe starts may be replaced");
+  assert.equal(state.selectedAt, undefined);
   assert.equal(state.detected, 262144);
   assert.equal(state.probeOutcome, "limit");
   assert.equal(session.lumoContextWindow(), 262144);
-  assert.ok(session.notifications.some((entry) => entry.message.includes("detected: 262144 tokens")));
+});
+
+test("message_end still drops a timestamped contradicting selection (real request overflow)", async (t) => {
+  const h = createHarness({
+    state: { selected: 524288, selectedAt: "2026-12-21T12:00:00.000Z" },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+
+  await session.emit(
+    "message_end",
+    messageEnd({ model: "lumo-max", errorMessage: limitBody(262144) }),
+  );
+
+  const state = h.state();
+  assert.equal(state.selected, undefined, "a real failed request may drop a contradicting selection");
+  assert.equal(state.selectedAt, undefined);
+  assert.equal(state.detected, 262144);
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.ok(session.notifications.some((entry) => entry.message.includes("learned from the API error")));
 });
