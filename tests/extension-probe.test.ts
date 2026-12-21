@@ -34,7 +34,7 @@ test("probe API key falls back to LUMO_API_KEY when no credential is stored", as
   assert.equal(authorizationOf(h), "Bearer env-key");
 });
 
-test("probe API key falls back to LUMO_API_KEY when the stored credential is OAuth", async (t) => {
+test("probe API key skips instead of falling back to LUMO_API_KEY when the stored credential is OAuth", async (t) => {
   const h = createHarness({
     auth: { lumo: { type: "oauth", refresh: "r", access: "a", expires: 123 } },
     env: { LUMO_API_KEY: "env-key" },
@@ -44,7 +44,21 @@ test("probe API key falls back to LUMO_API_KEY when the stored credential is OAu
   h.setFetchHandler(() => limitResponse(262144));
 
   await session.runCommand("detect");
-  assert.equal(authorizationOf(h), "Bearer env-key");
+  assert.equal(
+    h.fetchCalls.length,
+    0,
+    "a stored non-api_key credential owns the provider; env fallback must not be used",
+  );
+  assert.equal(h.stateFileExists(), false, "skipping must not persist a probe outcome");
+  assert.equal(h.state()?.probeOutcome, undefined);
+  assert.ok(
+    h.logs.some((line) => line.includes("probe skipped:") && /type: oauth/.test(line)),
+    "the skip detail names the stored credential type",
+  );
+  const last = session.notifications[session.notifications.length - 1];
+  assert.equal(last.kind, "error");
+  assert.match(last.message, /not an API key/i);
+  assert.match(last.message, /type: oauth/);
 });
 
 test("probe API key does not fall back when the stored api_key has an empty key", async (t) => {

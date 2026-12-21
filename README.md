@@ -64,13 +64,15 @@ oversized prompt (5,000,000 filler tokens to `lumo-lite`) and reads the
 enforced limit from the 400 response. That request is rejected before
 generation and is not billed; it runs in the background and never blocks
 startup. The probe uses the stored `/login` API key literally first, then
-`LUMO_API_KEY` when no stored credential (or only a non-API-key credential)
-exists. A stored API key owns the provider even when it is empty,
-whitespace-only or malformed, so it never falls back to `LUMO_API_KEY`: an
-empty or non-string stored key is reported and probing is skipped. It does not
-resolve templates either: if the stored key is a template (`$VAR` or
-`!command`), pi resolves it for real requests but the probe cannot, so probing
-is skipped and you can set the window by hand with `/lumo-plan`.
+`LUMO_API_KEY` only when no stored credential exists at all. Any stored
+credential owns the provider, as pi's request auth does, so it never falls back
+to `LUMO_API_KEY`: a stored credential whose type is not `api_key` (for example
+an `oauth` entry) skips the probe with a skip message naming its type, and a
+stored API key that is empty, whitespace-only or malformed skips the probe too
+(a non-string stored key is reported as malformed). The probe does not resolve
+templates either: if the stored key is a template (`$VAR` or `!command`), pi
+resolves it for real requests but the probe cannot, so probing is skipped and
+you can set the window by hand with `/lumo-plan`.
 
 The result and its timestamp are saved in the state file:
 
