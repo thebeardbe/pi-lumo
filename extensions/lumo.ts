@@ -93,15 +93,28 @@ interface ProbeApiKeyResolution {
 
 /**
  * The API key used for probing: the stored `/login` API key read literally
- * first, then `LUMO_API_KEY`. pi resolves templates such as `$VAR` or
- * `!command` for real requests, but its resolver is not public, so a stored
- * key that looks like a template is treated as unresolvable and the probe is
- * skipped instead of sending the literal template as the Bearer token.
+ * first, then `LUMO_API_KEY` when no stored credential (or only a non-API-key
+ * credential) exists. pi resolves templates such as `$VAR` or `!command` for
+ * real requests, but its resolver is not public, so a stored key that looks
+ * like a template is treated as unresolvable and the probe is skipped instead
+ * of sending the literal template as the Bearer token. A stored API key
+ * credential owns the provider even when its key is empty, whitespace-only or
+ * malformed, so probing is skipped instead of falling back to the environment.
  */
 function resolveProbeApiKey(): ProbeApiKeyResolution {
   const credential = readStoredCredential(PROVIDER_ID);
-  if (credential?.type === "api_key" && credential.key) {
+  if (credential?.type === "api_key") {
+    if (typeof credential.key !== "string") {
+      log(`stored ${PROVIDER_ID} credential has a malformed API key (${credential.type}); cannot probe`);
+      return {};
+    }
     const trimmed = credential.key.trim();
+    if (!trimmed) {
+      return {
+        skipDetail:
+          "the stored /login API key is empty; skipping the probe (run /login or use /lumo-plan to set the context window by hand)",
+      };
+    }
     if (trimmed.startsWith("!") || trimmed.includes("$")) {
       return {
         skipDetail:

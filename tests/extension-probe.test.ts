@@ -47,7 +47,7 @@ test("probe API key falls back to LUMO_API_KEY when the stored credential is OAu
   assert.equal(authorizationOf(h), "Bearer env-key");
 });
 
-test("probe API key falls back when the stored api_key has an empty key", async (t) => {
+test("probe API key does not fall back when the stored api_key has an empty key", async (t) => {
   const h = createHarness({
     auth: { lumo: { type: "api_key", key: "" } },
     env: { LUMO_API_KEY: "env-key" },
@@ -57,7 +57,16 @@ test("probe API key falls back when the stored api_key has an empty key", async 
   h.setFetchHandler(() => limitResponse(262144));
 
   await session.runCommand("detect");
-  assert.equal(authorizationOf(h), "Bearer env-key");
+  assert.equal(h.fetchCalls.length, 0, "an empty stored key owns the provider and must not use env fallback");
+  assert.equal(h.stateFileExists(), false, "skipping must not persist a probe outcome");
+  assert.equal(h.state()?.probeOutcome, undefined);
+  assert.ok(
+    h.logs.some((line) => /stored \/login API key is empty/.test(line)),
+    "a clear skip reason is logged",
+  );
+  const last = session.notifications[session.notifications.length - 1];
+  assert.equal(last.kind, "error");
+  assert.match(last.message, /skipped/);
 });
 
 test("probe API key falls back to the environment when auth.json is corrupt", async (t) => {

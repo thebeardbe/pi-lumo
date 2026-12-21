@@ -178,7 +178,7 @@ test("stored literal key with a non-leading ! is not treated as a template", asy
   assert.equal(probeTemplateLogs(h.logs).length, 0);
 });
 
-test("whitespace-only stored key is template-free and keeps its literal behaviour", async (t) => {
+test("whitespace-only stored key skips probing and does not fall back to the environment", async (t) => {
   const h = createHarness({
     auth: { lumo: { type: "api_key", key: "   " } },
     env: { LUMO_API_KEY: "env-key" },
@@ -189,10 +189,17 @@ test("whitespace-only stored key is template-free and keeps its literal behaviou
 
   await session.runCommand("detect");
 
-  assert.equal(h.fetchCalls.length, 1, "blank template-free stored key still probes");
-  const headers = h.fetchCalls[0].init.headers as Record<string, string>;
-  assert.equal(headers.Authorization, "Bearer    ");
+  assert.equal(h.fetchCalls.length, 0, "a whitespace-only stored key must skip without trying env fallback");
+  assert.equal(h.stateFileExists(), false, "skipping must not persist a probe outcome");
+  assert.equal(h.state()?.probeOutcome, undefined);
+  assert.equal(h.logs.length, 1);
+  assert.match(h.logs[0], /stored \/login API key is empty/);
+  assert.match(h.logs[0], /\/lumo-plan/);
   assert.equal(probeTemplateLogs(h.logs).length, 0);
+  assert.ok(
+    session.notifications.some((entry) => entry.kind === "error" && /skipped/.test(entry.message)),
+    "explicit detect tells the user it was skipped",
+  );
 });
 
 test("env fallback with no stored credential is unchanged", async (t) => {
@@ -210,8 +217,10 @@ test("env fallback with no stored credential is unchanged", async (t) => {
   assert.equal(h.state().detected, 262144);
 });
 
-test("env fallback with an empty stored key is unchanged", async (t) => {
+test("empty stored key skips without env fallback and leaves existing state untouched", async (t) => {
+  const timestamp = "2026-12-20T00:00:00.000Z";
   const h = createHarness({
+    state: { selected: 262144, selectedAt: timestamp, updatedAt: timestamp },
     auth: { lumo: { type: "api_key", key: "" } },
     env: { LUMO_API_KEY: "env-key" },
   });
@@ -221,11 +230,17 @@ test("env fallback with an empty stored key is unchanged", async (t) => {
 
   await session.runCommand("detect");
 
-  assert.equal(h.fetchCalls.length, 1);
-  const headers = h.fetchCalls[0].init.headers as Record<string, string>;
-  assert.equal(headers.Authorization, "Bearer env-key");
-  assert.equal(h.state().probeOutcome, "limit");
+  assert.equal(h.fetchCalls.length, 0, "an empty stored key must not use env fallback");
+  const state = h.state();
+  assert.equal(state.selected, 262144);
+  assert.equal(state.selectedAt, timestamp);
+  assert.equal(state.updatedAt, timestamp);
+  assert.equal(state.probeOutcome, undefined);
+  assert.equal(state.probedAt, undefined);
+  assert.equal(state.detected, undefined);
   assert.equal(probeTemplateLogs(h.logs).length, 0);
+  assert.equal(h.logs.length, 1);
+  assert.match(h.logs[0], /stored \/login API key is empty/);
 });
 
 test("template detection applies only to the stored credential: $ and ! env values are used literally", async (t) => {
