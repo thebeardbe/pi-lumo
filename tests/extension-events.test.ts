@@ -537,6 +537,176 @@ test("menu Detect started before a /lumo-plan selection keeps that selection", a
   );
 });
 
+test("re-affirming the same value during an explicit detect keeps the selection and persists refreshed selectedAt", async (t) => {
+  const oldTimestamp = "2020-01-01T00:00:00.000Z";
+  const h = createHarness({
+    env: { LUMO_API_KEY: "test-key" },
+    state: { selected: 524288, selectedAt: oldTimestamp, updatedAt: oldTimestamp },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const detectPromise = session.runCommand("detect");
+  await h.waitFor(() => h.fetchCalls.length === 1, "explicit probe started");
+
+  await session.runCommand("512k");
+  const duringProbe = h.state();
+  assert.equal(duringProbe.selected, 524288);
+  assert.notEqual(duringProbe.selectedAt, oldTimestamp, "re-affirming refreshes selectedAt");
+  assert.ok(Number.isFinite(Date.parse(duringProbe.selectedAt)));
+  assert.equal(duringProbe.updatedAt, duringProbe.selectedAt);
+
+  pending.resolve(limitResponse(262144));
+  await detectPromise;
+
+  const state = h.state();
+  assert.equal(state.selected, 524288, "the re-affirmed selection must survive the probe");
+  assert.equal(state.selectedAt, duringProbe.selectedAt, "the refreshed selectedAt is persisted");
+  assert.equal(state.detected, 262144, "the probe result is still recorded as detected");
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+  assert.ok(
+    session.notifications.some((entry) =>
+      entry.message.includes("keeping your explicit /lumo-plan choice of 524288 tokens"),
+    ),
+  );
+});
+
+test("re-affirming the same value during a background probe keeps the selection and persists it", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  await session.emit("session_start", { type: "session_start", reason: "startup" });
+  await h.waitFor(() => h.fetchCalls.length === 1, "background probe started");
+
+  await session.runCommand("512k");
+  const firstSelection = h.state();
+  assert.equal(firstSelection.selected, 524288);
+  assert.ok(Number.isFinite(Date.parse(firstSelection.selectedAt)));
+  assert.equal(session.providers.length, 2);
+
+  await session.runCommand("512k");
+  const reaffirmed = h.state();
+  assert.equal(reaffirmed.selected, 524288);
+  assert.ok(Number.isFinite(Date.parse(reaffirmed.selectedAt)));
+  assert.ok(
+    Date.parse(reaffirmed.selectedAt) >= Date.parse(firstSelection.selectedAt),
+    "re-affirmation does not move selectedAt backwards",
+  );
+  assert.equal(session.providers.length, 3, "re-affirming persists and re-applies the selection");
+  assert.equal(
+    session.notifications.filter((entry) => entry.message.includes("set to 524288 tokens")).length,
+    2,
+    "both selections are reported",
+  );
+
+  pending.resolve(limitResponse(262144));
+  await h.waitFor(
+    () =>
+      h.state()?.probeOutcome === "limit" &&
+      session.notifications.some((entry) => entry.message.includes("keeping your explicit")),
+    "background probe completion",
+  );
+
+  const state = h.state();
+  assert.equal(state.selected, 524288, "the re-affirmed selection must survive the background probe");
+  assert.equal(state.selectedAt, reaffirmed.selectedAt, "the refreshed selectedAt is persisted");
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+});
+
+test("re-selecting the same value with no probe refreshes selectedAt and persists it", async (t) => {
+  const oldTimestamp = "2020-01-01T00:00:00.000Z";
+  const h = createHarness({
+    state: { selected: 262144, selectedAt: oldTimestamp, updatedAt: oldTimestamp },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  assert.equal(session.providers.length, 1);
+
+  await session.runCommand("256k");
+
+  const state = h.state();
+  assert.equal(state.selected, 262144);
+  assert.notEqual(state.selectedAt, oldTimestamp, "re-affirming refreshes selectedAt");
+  assert.ok(Number.isFinite(Date.parse(state.selectedAt)));
+  assert.equal(state.updatedAt, state.selectedAt);
+  assert.equal(session.providers.length, 2, "the re-affirmed selection is written and applied");
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.ok(session.notifications.some((entry) => entry.message.includes("set to 262144 tokens")));
+  assert.equal(h.fetchCalls.length, 0, "no probe is started");
+});
+
+test("selecting a different value replaces the selection and refreshes selectedAt", async (t) => {
+  const oldTimestamp = "2020-01-01T00:00:00.000Z";
+  const h = createHarness({
+    state: { selected: 524288, selectedAt: oldTimestamp, updatedAt: oldTimestamp },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+
+  await session.runCommand("256k");
+
+  const state = h.state();
+  assert.equal(state.selected, 262144);
+  assert.notEqual(state.selectedAt, oldTimestamp);
+  assert.equal(state.updatedAt, state.selectedAt);
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.equal(h.fetchCalls.length, 0);
+});
+
+test("a legacy selection without selectedAt is still replaced by an explicit detect", async (t) => {
+  const h = createHarness({
+    env: { LUMO_API_KEY: "test-key" },
+    state: { selected: 524288 },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  assert.equal(session.lumoContextWindow(), 524288);
+  h.setFetchHandler(() => limitResponse(262144));
+
+  await session.runCommand("detect");
+
+  const state = h.state();
+  assert.equal(state.selected, undefined, "an untimestamped selection predates the probe");
+  assert.equal(state.selectedAt, undefined);
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 262144);
+});
+
+test("re-affirming a legacy selection without selectedAt during a detect keeps it", async (t) => {
+  const h = createHarness({
+    env: { LUMO_API_KEY: "test-key" },
+    state: { selected: 524288 },
+  });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const detectPromise = session.runCommand("detect");
+  await h.waitFor(() => h.fetchCalls.length === 1, "explicit probe started");
+
+  await session.runCommand("512k");
+  assert.ok(Number.isFinite(Date.parse(h.state().selectedAt)), "re-affirming records selectedAt");
+
+  pending.resolve(limitResponse(262144));
+  await detectPromise;
+
+  const state = h.state();
+  assert.equal(state.selected, 524288);
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 524288);
+});
+
 test("an explicit detect may replace a timestamped selection that predates the probe", async (t) => {
   const h = createHarness({
     env: { LUMO_API_KEY: "test-key" },

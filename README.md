@@ -103,7 +103,9 @@ and retries that turn, so a wrong guess costs one retry, not a failed session.
 `/lumo-plan detect` always probes immediately, even after an accepted or
 failed probe, and updates the stored outcome. If a probe is already running,
 it waits for that probe to finish and reports its result instead of returning
-silently.
+silently; each concurrent explicit caller gets that report once. Re-selecting
+the value already in effect refreshes its selection timestamp, so a choice
+re-affirmed while a probe is running is kept when the probe finishes.
 
 4. **`LUMO_CONTEXT_WINDOW` environment variable** sets the Lumo-tier window
 for a machine without a state file (useful in Nix or CI). Precedence is:

@@ -77,6 +77,8 @@ interface ActiveProbe {
   startedAt: Date;
   promise: Promise<DetectionOutcome>;
   reporter: ProbeReporter;
+  /** Explicit callers waiting on a probe another explicit caller already owns. */
+  waiters: ProbeReporter[];
 }
 
 function log(message: string): void {
@@ -190,6 +192,7 @@ export default function (pi: ExtensionAPI) {
       explicit,
       startedAt: new Date(),
       reporter,
+      waiters: [],
       promise: Promise.resolve({ kind: "skipped", detail: "" }),
     };
     probe.promise = executeProbe(probe)
@@ -240,16 +243,24 @@ export default function (pi: ExtensionAPI) {
     const reporter: ProbeReporter = { ctx, mode };
     let probe = activeProbe;
     if (probe) {
+      log("context window probe already running; waiting for its result");
       if (mode === "explicit") {
         probe.explicit = true;
-        if (probe.reporter.mode !== "explicit") probe.reporter = reporter;
+        if (probe.reporter.mode !== "explicit") {
+          probe.reporter = reporter;
+        } else {
+          probe.waiters.push(reporter);
+        }
       }
-      log("context window probe already running; waiting for its result");
     } else {
       probe = startProbe(mode === "explicit", reporter);
     }
     const outcome = await probe.promise;
-    if (probe.reporter !== reporter) return;
+    const waiterIndex = probe.waiters.indexOf(reporter);
+    if (waiterIndex !== -1) probe.waiters.splice(waiterIndex, 1);
+    // Background callers keep their silence when an explicit caller owns the
+    // probe's report; every explicit caller gets the outcome once.
+    if (probe.reporter !== reporter && waiterIndex === -1) return;
     reportDetection(ctx, outcome, mode);
   };
 
@@ -297,12 +308,7 @@ export default function (pi: ExtensionAPI) {
           notify(ctx, statusLine());
           return;
         case "set": {
-          const update = selectContextWindow(state, command.value);
-          if (update.changed) {
-            persistAndApply(update, ctx);
-          } else {
-            applyProvider();
-          }
+          persistAndApply(selectContextWindow(state, command.value), ctx);
           notify(ctx, `Lumo context window set to ${effective.contextWindow} tokens`);
           return;
         }
@@ -341,8 +347,7 @@ export default function (pi: ExtensionAPI) {
             log(`unexpected /lumo-plan selection: ${picked}`);
             return;
           }
-          const update = selectContextWindow(state, choice.value);
-          if (update.changed) persistAndApply(update, ctx);
+          persistAndApply(selectContextWindow(state, choice.value), ctx);
           notify(ctx, `Lumo context window set to ${effective.contextWindow} tokens`);
           return;
         }

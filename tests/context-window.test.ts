@@ -105,12 +105,77 @@ test("selectContextWindow records an explicit choice with an ISO timestamp", () 
   assert.equal(update.state.updatedAt, NOW.toISOString());
 });
 
-test("selectContextWindow is a no-op when the same value is already selected", () => {
-  const state: LumoState = { selected: 262144, updatedAt: "2026-01-01T00:00:00.000Z" };
+test("selectContextWindow re-affirming the same value refreshes selectedAt and updatedAt", () => {
+  const state: LumoState = {
+    selected: 262144,
+    selectedAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
   const update = selectContextWindow(state, 262144, NOW);
-  assert.equal(update.changed, false);
-  assert.equal(update.state, state);
-  assert.equal(update.state.updatedAt, "2026-01-01T00:00:00.000Z");
+  assert.equal(update.changed, true, "re-affirming is never a silent no-op");
+  assert.equal(update.kind, "selected");
+  assert.equal(update.state.selected, 262144);
+  assert.equal(update.state.selectedAt, NOW.toISOString());
+  assert.equal(update.state.updatedAt, NOW.toISOString());
+  assert.notEqual(update.state, state, "a re-affirmed selection returns a new state object");
+  assert.deepEqual(
+    state,
+    {
+      selected: 262144,
+      selectedAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    },
+    "input state must not be mutated",
+  );
+});
+
+test("selectContextWindow preserves unrelated fields when re-affirming and when changing value", () => {
+  const state: LumoState = {
+    selected: 262144,
+    selectedAt: "2026-01-01T00:00:00.000Z",
+    detected: 131072,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    probedAt: "2026-01-02T00:00:00.000Z",
+    probeOutcome: "limit",
+  };
+
+  const same = selectContextWindow(state, 262144, NOW);
+  assert.equal(same.changed, true);
+  assert.equal(same.kind, "selected");
+  assert.equal(same.state.selected, 262144);
+  assert.equal(same.state.selectedAt, NOW.toISOString());
+  assert.equal(same.state.updatedAt, NOW.toISOString());
+  assert.equal(same.state.detected, 131072);
+  assert.equal(same.state.probedAt, "2026-01-02T00:00:00.000Z");
+  assert.equal(same.state.probeOutcome, "limit");
+
+  const different = selectContextWindow(state, 524288, NOW);
+  assert.equal(different.changed, true);
+  assert.equal(different.kind, "selected");
+  assert.equal(different.state.selected, 524288, "selecting a different value still works");
+  assert.equal(different.state.selectedAt, NOW.toISOString());
+  assert.equal(different.state.updatedAt, NOW.toISOString());
+  assert.equal(different.state.detected, 131072);
+});
+
+test("selectContextWindow adds selectedAt to a legacy state that had only selected", () => {
+  const update = selectContextWindow({ selected: 524288 }, 524288, NOW);
+  assert.equal(update.changed, true);
+  assert.equal(update.state.selected, 524288);
+  assert.equal(update.state.selectedAt, NOW.toISOString());
+  assert.equal(update.state.updatedAt, NOW.toISOString());
+});
+
+test("re-affirming the same value during a foreground probe keeps the selection and refreshed timestamp", () => {
+  const startedAt = new Date(NOW.getTime() - 60_000);
+  const prior: LumoState = { selected: 524288, selectedAt: "2026-12-21T11:00:00.000Z" };
+  const reaffirmed = selectContextWindow(prior, 524288, NOW);
+  const applied = applyProbeLimit(reaffirmed.state, 262144, { startedAt }, NOW);
+  assert.equal(applied.keptSelection, true);
+  assert.equal(applied.update.state.selected, 524288);
+  assert.equal(applied.update.state.selectedAt, NOW.toISOString());
+  assert.equal(applied.update.state.detected, 262144);
+  assert.equal(applied.update.state.probeOutcome, "limit");
 });
 
 test("selectContextWindow rejects out-of-range values", () => {
@@ -248,6 +313,19 @@ test("applyProbeLimit treats an older selection without a timestamp as predating
   assert.equal(applied.keptSelection, false);
   assert.equal(applied.update.state.selected, undefined);
   assert.equal(applied.update.state.detected, 262144);
+});
+
+test("a legacy selection without selectedAt still resolves until it is replaced or re-affirmed", () => {
+  const legacy: LumoState = { selected: 524288 };
+  assert.deepEqual(resolveContextWindow(legacy, undefined), {
+    contextWindow: 524288,
+    source: "selected",
+  });
+  const reaffirmed = selectContextWindow(legacy, 524288, NOW);
+  assert.equal(reaffirmed.state.selectedAt, NOW.toISOString());
+  const applied = applyProbeLimit(reaffirmed.state, 262144, { startedAt: NOW }, NOW);
+  assert.equal(applied.keptSelection, true, "a legacy selection re-affirmed during the probe is kept");
+  assert.equal(applied.update.state.selected, 524288);
 });
 
 test("applyProbeLimit keeps a selection made during a foreground probe and records the detected value", () => {

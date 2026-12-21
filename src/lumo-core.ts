@@ -266,13 +266,14 @@ export interface StateUpdate {
   kind: "selected" | "detected" | "probe";
 }
 
-/** Record an explicit `/lumo-plan` choice. */
+/**
+ * Record an explicit `/lumo-plan` choice. Selecting a value always records a
+ * fresh selection timestamp, even when it re-affirms the current value, so a
+ * probe in flight treats it as a choice made after the probe started.
+ */
 export function selectContextWindow(state: LumoState, value: number, now = new Date()): StateUpdate {
   if (!isContextWindow(value)) {
     throw new Error(`context window out of range: ${value}`);
-  }
-  if (state.selected === value) {
-    return { state, changed: false, kind: "selected" };
   }
   const at = now.toISOString();
   return {

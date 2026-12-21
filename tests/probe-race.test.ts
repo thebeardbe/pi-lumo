@@ -365,3 +365,218 @@ test("background-only failed probe is logged and reported exactly once", async (
   assert.equal(logsContaining(h, "Lumo context probe failed").length, 0);
   assert.equal(logsContaining(h, `${APPLY_PREFIX}524288 (default)`).length, 1);
 });
+
+test("two concurrent explicit /lumo-plan detect calls with UI each get one notification and apply once", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const first = trackingCtx();
+  const second = trackingCtx();
+
+  const firstPromise = session.runCommand("detect", first.ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "first explicit probe fetch");
+  const secondPromise = session.runCommand("detect", second.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 1,
+    "second explicit caller joined the probe",
+  );
+  assert.equal(h.fetchCalls.length, 1, "the second caller reuses the in-flight probe");
+  assert.equal(h.stateFileExists(), false, "nothing is persisted before the probe resolves");
+
+  pending.resolve(limitResponse(262144));
+  await Promise.all([firstPromise, secondPromise]);
+  await drainTicks();
+
+  assert.equal(h.fetchCalls.length, 1);
+  const state = h.state();
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.equal(session.providers.length, 2, "the result is applied exactly once");
+
+  assert.equal(notificationsContaining(first.notifications, "detected: 262144 tokens").length, 1);
+  assert.equal(notificationsContaining(second.notifications, "detected: 262144 tokens").length, 1);
+  assert.equal(
+    first.notifications.filter((entry) => entry.message.includes("Probing Lumo")).length,
+    1,
+  );
+  assert.equal(
+    second.notifications.filter((entry) => entry.message.includes("Probing Lumo")).length,
+    1,
+  );
+  assert.equal(logsContaining(h, `${APPLY_PREFIX}262144 (detected)`).length, 1);
+  assert.equal(logsContaining(h, "Lumo context window detected").length, 0);
+});
+
+test("two concurrent explicit detect calls without UI each get one stderr result line and apply once", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const first = trackingCtx({ hasUI: false });
+  const second = trackingCtx({ hasUI: false });
+
+  const firstPromise = session.runCommand("detect", first.ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "first explicit probe fetch");
+  const secondPromise = session.runCommand("detect", second.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 1,
+    "second explicit caller joined the probe",
+  );
+  assert.equal(h.fetchCalls.length, 1);
+
+  pending.resolve(limitResponse(262144));
+  await Promise.all([firstPromise, secondPromise]);
+  await drainTicks();
+
+  const state = h.state();
+  assert.equal(state.detected, 262144);
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.equal(session.providers.length, 2, "the result is applied exactly once");
+
+  const resultLines = h.logs.filter(
+    (line) => line === "[pi-lumo] Lumo context window detected: 262144 tokens",
+  );
+  assert.equal(resultLines.length, 2, "one stderr result line per explicit caller");
+  assert.equal(logsContaining(h, `${APPLY_PREFIX}262144 (detected)`).length, 0);
+  assert.equal(first.notifications.length, 0);
+  assert.equal(second.notifications.length, 0);
+});
+
+test("two explicit callers joining an in-flight background probe each report once and apply once", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const background = trackingCtx();
+  const first = trackingCtx();
+  const second = trackingCtx();
+
+  await session.emit("session_start", { type: "session_start", reason: "startup" }, background.ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "background probe fetch");
+
+  const firstPromise = session.runCommand("detect", first.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 1,
+    "first explicit caller joined",
+  );
+  const secondPromise = session.runCommand("detect", second.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 2,
+    "second explicit caller joined",
+  );
+  assert.equal(h.fetchCalls.length, 1, "both explicit callers reuse the background probe");
+
+  pending.resolve(limitResponse(262144));
+  await Promise.all([firstPromise, secondPromise]);
+  await drainTicks();
+
+  assert.equal(h.fetchCalls.length, 1);
+  const state = h.state();
+  assert.equal(state.detected, 262144);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.equal(session.providers.length, 2, "the result is applied exactly once");
+
+  assert.equal(notificationsContaining(first.notifications, "detected: 262144 tokens").length, 1);
+  assert.equal(notificationsContaining(second.notifications, "detected: 262144 tokens").length, 1);
+  assert.equal(background.notifications.length, 0, "background caller must stay quiet");
+  assert.equal(background.notifyAttempts.length, 0);
+  assert.equal(logsContaining(h, `${APPLY_PREFIX}262144 (detected)`).length, 1);
+  assert.equal(logsContaining(h, "Lumo context window detected").length, 0);
+});
+
+test("two explicit callers without UI joining a background probe each get one stderr line", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const background = trackingCtx({ hasUI: false });
+  const first = trackingCtx({ hasUI: false });
+  const second = trackingCtx({ hasUI: false });
+
+  await session.emit("session_start", { type: "session_start", reason: "startup" }, background.ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "background probe fetch");
+
+  const firstPromise = session.runCommand("detect", first.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 1,
+    "first explicit caller joined",
+  );
+  const secondPromise = session.runCommand("detect", second.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 2,
+    "second explicit caller joined",
+  );
+  assert.equal(h.fetchCalls.length, 1);
+
+  pending.resolve(limitResponse(262144));
+  await Promise.all([firstPromise, secondPromise]);
+  await drainTicks();
+
+  const state = h.state();
+  assert.equal(state.detected, 262144);
+  assert.equal(session.lumoContextWindow(), 262144);
+  assert.equal(session.providers.length, 2, "the result is applied exactly once");
+
+  const resultLines = h.logs.filter(
+    (line) => line === "[pi-lumo] Lumo context window detected: 262144 tokens",
+  );
+  assert.equal(
+    resultLines.length,
+    2,
+    "exactly one stderr result line per explicit caller and none from the background caller",
+  );
+  assert.equal(logsContaining(h, `${APPLY_PREFIX}262144 (detected)`).length, 0);
+  assert.equal(background.notifications.length, 0);
+  assert.equal(first.notifications.length, 0);
+  assert.equal(second.notifications.length, 0);
+});
+
+test("menu Detect joining an in-flight explicit detect reports once and applies once", async (t) => {
+  const h = createHarness({ env: { LUMO_API_KEY: "test-key" } });
+  t.after(() => h.cleanup());
+  const session = h.newSession();
+  const pending = deferred<Response>();
+  h.setFetchHandler(() => pending.promise);
+
+  const explicit = trackingCtx();
+  const menu = trackingCtx({
+    select: (_prompt, labels) => labels.find((label) => label.startsWith("Detect now")),
+  });
+
+  const detectPromise = session.runCommand("detect", explicit.ctx);
+  await h.waitFor(() => h.fetchCalls.length === 1, "explicit probe fetch");
+
+  const menuPromise = session.runCommand("", menu.ctx);
+  await h.waitFor(
+    () => logsContaining(h, "context window probe already running").length === 1,
+    "menu Detect joined the in-flight explicit probe",
+  );
+  assert.equal(h.fetchCalls.length, 1, "menu Detect reuses the in-flight explicit probe");
+
+  pending.resolve(limitResponse(131072));
+  await Promise.all([detectPromise, menuPromise]);
+  await drainTicks();
+
+  const state = h.state();
+  assert.equal(state.detected, 131072);
+  assert.equal(state.probeOutcome, "limit");
+  assert.equal(session.lumoContextWindow(), 131072);
+  assert.equal(session.providers.length, 2, "the result is applied exactly once");
+
+  assert.equal(notificationsContaining(explicit.notifications, "detected: 131072 tokens").length, 1);
+  assert.equal(notificationsContaining(menu.notifications, "detected: 131072 tokens").length, 1);
+  assert.equal(menu.notifications.length, 1, "menu Detect sends only its result notification");
+  assert.equal(logsContaining(h, `${APPLY_PREFIX}131072 (detected)`).length, 1);
+  assert.equal(logsContaining(h, "Lumo context window detected").length, 0);
+});

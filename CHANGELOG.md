@@ -17,11 +17,15 @@
   probe at most once every 24 hours; and `/lumo-plan auto` clears the
   selection, detected value and probe markers before probing again.
 - Make `/lumo-plan detect` await an in-flight probe and report its result
-  instead of returning silently.
-- Report each probe result once (one stderr line without a UI, one notification
-  with a UI), including when an explicit `/lumo-plan detect` joins an in-flight
-  probe; include `tests` in the typecheck, pin `@types/node` to 22, and note the
-  concurrent-session state-file caveat in the README.
+  instead of returning silently, reporting the outcome once to each concurrent
+  explicit caller (including when an explicit `/lumo-plan detect` joins an
+  in-flight probe) without re-applying the state.
+- Re-affirming the current `/lumo-plan` value refreshes its selection
+  timestamp and persists it, so a choice re-affirmed while a probe is in
+  flight is kept when the probe finishes.
+- Report each probe result once per caller (one stderr line without a UI, one
+  notification with a UI); include `tests` in the typecheck, pin `@types/node`
+  to 22, and note the concurrent-session state-file caveat in the README.
 - Write the state file atomically with a temporary file and rename.
 - Add a TypeScript typecheck gate, `package-lock.json`, `npm ci` and typecheck
   to CI, a tag/version check before publishing, and require Node 22.18 or later
