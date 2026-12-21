@@ -1,12 +1,18 @@
 # Changelog
 
-## [0.1.1] - 2026-12-21
+## [0.1.2] - 2026-12-21
 
 - Correct the context windows to the limits the API enforces: 524288 for
-  `lumo-lite` and `lumo-max`, 131072 for `apertus-15`. `GET /v1/models`
-  under-reports the Lumo tiers (131072 without a key, 262144 with one) while
-  the server accepts up to 524288 and rejects larger prompts with an explicit
-  maximum-context error.
+  `lumo-lite` and `lumo-max`. The server accepts prompts up to 524288 tokens
+  and rejects larger ones with an explicit maximum-context error; 0.1.1 had
+  raised the window only to the 262144 that `GET /v1/models` advertises.
+
+## [0.1.1] - 2026-12-21
+
+- Raise the context window of `lumo-lite` and `lumo-max` to 262144, the value
+  `GET /v1/models` reports once authenticated. The unauthenticated listing
+  claims 131072 for every model, which was wrong for the two Lumo tiers.
+  `apertus-15` stays at 131072, which it enforces.
 
 ## [0.1.0] - 2026-12-18
 
