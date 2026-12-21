@@ -19,15 +19,19 @@ type ChatModelConfig = Extract<ProviderModelConfig, { type?: "chat" }>;
 const LUMO_BASE_URL = "https://lumo-api.proton.me/v1";
 
 /**
- * Context windows as `GET /v1/models` reports them for an authenticated
- * account with credits. The unauthenticated listing claims 131072 for every
- * model, but a key raises the Lumo tiers to 262144; apertus-15 stays at
- * 131072 and enforces it (a 131073-token prompt is rejected with "This
- * model's maximum context length is 131072 tokens"). The Lumo tiers are not
- * enforced at the advertised figure: lumo-lite accepted a 520067-token prompt
- * on 2026-12-20, so 262144 is what Proton advertises, not a hard ceiling.
+ * Context windows, three different numbers depending on who you ask:
+ * `GET /v1/models` says 131072 for every model to an unauthenticated caller
+ * and 262144 for the two Lumo tiers to a keyed caller, but the server
+ * enforces 524288 on those tiers. Measured on 2026-12-20: lumo-lite accepted
+ * prompts of 150067, 260067, 270067 and 520067 tokens, then a 600000-token
+ * prompt was rejected with "This model's maximum context length is 524288
+ * tokens"; lumo-max rejected a 530000-token prompt with the same text. That
+ * error matches pi's overflow detection, so a smaller cap on another account
+ * still compacts and retries instead of failing hard.
+ * apertus-15 advertises and enforces 131072: a 131073-token prompt is
+ * rejected with "This model's maximum context length is 131072 tokens".
  */
-const LUMO_CONTEXT_WINDOW = 262144;
+const LUMO_CONTEXT_WINDOW = 524288;
 const APERTUS_CONTEXT_WINDOW = 131072;
 
 /**

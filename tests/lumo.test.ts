@@ -50,10 +50,10 @@ test("every model declares the shared shape and verified compat flags", () => {
   }
 });
 
-test("context windows follow the authenticated model listing", () => {
+test("context windows follow the enforced limits, not the advertised ones", () => {
   const byId = new Map((LUMO_PROVIDER_CONFIG.models ?? []).map((model) => [model.id, model]));
-  assert.equal(byId.get("lumo-lite")?.contextWindow, 262144);
-  assert.equal(byId.get("lumo-max")?.contextWindow, 262144);
+  assert.equal(byId.get("lumo-lite")?.contextWindow, 524288);
+  assert.equal(byId.get("lumo-max")?.contextWindow, 524288);
   assert.equal(byId.get("apertus-15")?.contextWindow, 131072);
 });
 
