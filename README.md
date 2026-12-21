@@ -37,23 +37,74 @@ All three support chat, function calling and vision. Prompt caching is
 reported by the API (`prompt_tokens_details.cached_tokens`) and billed at the
 cached input rate on the two Lumo tiers.
 
-### Context windows
+### Context windows and your plan
 
-The context numbers above are the limits the API actually enforces. Three
-different numbers circulate:
+Proton advertises one context window and enforces another, and the enforced
+number depends on your plan. Three values circulate for the Lumo tiers:
 
 - `GET /v1/models` without a key answers 131,072 for every model.
-- With an API key it answers 262,144 for the two Lumo tiers, still 131,072 for
-  `apertus-15`.
-- The server enforces 524,288 on the Lumo tiers. Measured 2026-12-20:
-  `lumo-lite` accepted prompts of 150,067, 260,067, 270,067 and 520,067 tokens,
-  then rejected 600,000 with "This model's maximum context length is 524288
-  tokens"; `lumo-max` rejected 530,000 with the same text. `apertus-15` rejects
-  131,073 with "This model's maximum context length is 131072 tokens".
+- With an API key it answers 262,144 for `lumo-lite` and `lumo-max`, still
+  131,072 for `apertus-15`.
+- The server enforces **524,288** on the Lumo tiers (measured 2026-12-21 on a
+  Visionary account: `lumo-lite` accepted 520,067 tokens and a 600,000-token
+  prompt was rejected with "This model's maximum context length is 524288
+  tokens"; `lumo-max` rejected 530,000 with the same text). Proton's
+  announcement says Lumo Ultra, Lumo Business and Visionary get 512k; other
+  paid plans are probably lower.
 
-The package uses the enforced numbers. Another account may be capped lower;
-Lumo's overflow error matches pi's overflow detection, so pi compacts and
-retries instead of failing hard.
+`apertus-15` advertises and enforces 131,072 (a 131,073-token prompt is
+rejected with "This model's maximum context length is 131072 tokens"), and
+that is not configurable.
+
+The package ships 524,288 for the Lumo tiers and adapts to your account:
+
+1. **Automatic detection on first start.** When no value is saved yet, the
+extension sends one deliberately oversized prompt (5,000,000 filler tokens
+to `lumo-lite`) and reads the enforced limit from the 400 response. That
+request is rejected before generation and is not billed; it runs in the
+background and never blocks startup. An accepted response (an account
+allowing more than the probe) is reported and ignored rather than billed
+again.
+2. **Learning from the API error.** If any later request overflows, Lumo's
+error names the limit, and the extension saves it and re-registers the
+provider. pi's overflow recovery compacts and retries that turn, so a wrong
+guess costs one retry, not a failed session.
+3. **Manual control with `/lumo-plan`.** No argument opens a picker (512k /
+256k / 128k / auto / detect). Arguments work too:
+
+```sh
+/lumo-plan status      # current value, source and state file
+/lumo-plan 512k        # Visionary, Lumo Ultra, Lumo Business
+/lumo-plan 256k        # other paid plans
+/lumo-plan 128k        # conservative
+/lumo-plan auto        # forget the choice and probe again
+/lumo-plan detect      # probe now (one oversized request, rejected free)
+```
+
+4. **`LUMO_CONTEXT_WINDOW` environment variable** sets the Lumo-tier window
+for a machine without a state file (useful in Nix or CI). Precedence is:
+explicit `/lumo-plan` choice, then the environment, then the detected value,
+then the 524,288 default.
+
+The value is saved per machine in `~/.pi/agent/lumo.json`. Power users can
+also override it from `models.json`, which sits above extension models:
+
+```json
+{
+  "providers": {
+    "lumo": {
+      "modelOverrides": {
+        "lumo-lite": { "contextWindow": 262144 },
+        "lumo-max": { "contextWindow": 262144 }
+      }
+    }
+  }
+}
+```
+
+pi compacts at `contextWindow - reserveTokens` using this value, before the
+provider limit is reached, and Lumo's overflow error also matches pi's
+auto-compaction path.
 
 ### Thinking levels
 
@@ -102,6 +153,9 @@ context room left anyway.
 
 ## Troubleshooting
 
+- **The context window looks wrong**: run `/lumo-plan status`. A background
+  probe prints its result on stderr; if it found the API key missing, run
+  `/login` first, then `/lumo-plan detect`.
 - **The models show up as unusable**: no key is stored and `LUMO_API_KEY` is
   unset. Run `/login`, or `pi auth check --provider lumo`.
 - **`/thinking low` or `minimal` missing**: intentional, Lumo has no such

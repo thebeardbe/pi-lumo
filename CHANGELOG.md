@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0] - 2026-12-21
+
+- Add automatic context-window detection per account. On first start without a
+  saved value the extension sends one oversized probe to `lumo-lite` (a
+  rejection is free and names the enforced limit) and saves the result in
+  `~/.pi/agent/lumo.json`.
+- Learn the limit from any Lumo context-overflow error at runtime and apply it
+  immediately, so a lower-tier plan self-corrects after one recovery retry.
+- Add `/lumo-plan` to show or set the Lumo-tier context window (`512k`, `256k`,
+  `128k`, `auto`, `detect`, `status`).
+- Add the `LUMO_CONTEXT_WINDOW` environment override.
+- Split the provider catalog and context logic into `src/lumo-core.ts`, covered
+  by 21 unit tests.
+
 ## [0.1.2] - 2026-12-21
 
 - Correct the context windows to the limits the API enforces: 524288 for

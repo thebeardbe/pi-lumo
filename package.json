@@ -1,6 +1,6 @@
 {
   "name": "pi-lumo",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Proton Lumo as a pi provider: lumo-lite, lumo-max and apertus-15 through the official Lumo API",
   "type": "module",
   "license": "MIT",
@@ -26,6 +26,7 @@
   },
   "files": [
     "extensions",
+    "src",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"
