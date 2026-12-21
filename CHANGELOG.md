@@ -9,8 +9,9 @@
   the probe started, and otherwise records the learned value as detected while
   leaving the selection in place. Lumo-tier overflow errors still replace a
   contradicting choice.
-- Resolve the probe API key the way pi's requests do: stored `/login`
-  credential first, then `LUMO_API_KEY`.
+- Use the stored `/login` API key literally for the probe first, then
+  `LUMO_API_KEY`; a stored key written as a template (`$VAR` or `!command`) is
+  not resolved by the probe and probing is skipped with one clear log line.
 - Persist the probe outcome and timestamp in `~/.pi/agent/lumo.json`. Automatic
   probing skips explicit choices, detected values and environment overrides;
   never retries an accepted probe until `/lumo-plan auto`; retries a failed

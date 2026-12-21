@@ -85,14 +85,35 @@ function log(message: string): void {
   console.error(`[pi-lumo] ${message}`);
 }
 
-/** The API key used for probing: stored `/login` credential first, then env, matching pi's request auth. */
-function resolveProbeApiKey(): string | undefined {
+interface ProbeApiKeyResolution {
+  key?: string;
+  /** Why probing is skipped when no literal key is available. */
+  skipDetail?: string;
+}
+
+/**
+ * The API key used for probing: the stored `/login` API key read literally
+ * first, then `LUMO_API_KEY`. pi resolves templates such as `$VAR` or
+ * `!command` for real requests, but its resolver is not public, so a stored
+ * key that looks like a template is treated as unresolvable and the probe is
+ * skipped instead of sending the literal template as the Bearer token.
+ */
+function resolveProbeApiKey(): ProbeApiKeyResolution {
   const credential = readStoredCredential(PROVIDER_ID);
-  if (credential?.type === "api_key" && credential.key) return credential.key;
+  if (credential?.type === "api_key" && credential.key) {
+    const trimmed = credential.key.trim();
+    if (trimmed.startsWith("!") || trimmed.includes("$")) {
+      return {
+        skipDetail:
+          "the stored /login credential looks like a template ($VAR or !command) that pi resolves for requests but the probe cannot resolve; skipping the probe (use /lumo-plan to set the context window by hand)",
+      };
+    }
+    return { key: credential.key };
+  }
   const fromEnv = process.env.LUMO_API_KEY?.trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) return { key: fromEnv };
   if (credential) log(`stored ${PROVIDER_ID} credential is not an API key (${credential.type}); cannot probe`);
-  return undefined;
+  return {};
 }
 
 export default function (pi: ExtensionAPI) {
@@ -157,11 +178,16 @@ export default function (pi: ExtensionAPI) {
   applyProvider();
 
   const executeProbe = async (probe: ActiveProbe): Promise<DetectionOutcome> => {
-    const apiKey = resolveProbeApiKey();
-    if (!apiKey) {
-      return { kind: "skipped", detail: "no Lumo API key available; run /login or set LUMO_API_KEY, then /lumo-plan detect" };
+    const resolution = resolveProbeApiKey();
+    if (!resolution.key) {
+      return {
+        kind: "skipped",
+        detail:
+          resolution.skipDetail ??
+          "no Lumo API key available; run /login or set LUMO_API_KEY, then /lumo-plan detect",
+      };
     }
-    const result = await probeContextLimit(apiKey);
+    const result = await probeContextLimit(resolution.key);
     const ctx = probe.reporter.ctx;
     if (result.kind === "limit") {
       const applied = applyProbeLimit(state, result.contextWindow, {
